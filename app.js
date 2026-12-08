@@ -80,6 +80,9 @@
     return booth && key && String(b.location || '').toLowerCase().includes(key) ? booth.name : (client || VENUES[0]).name;
   }
   const interviewerOf = b => b.interviewer || ivsOf(venueOf(b))[0] || '';
+  const ivColor = name => ((CFG.INTERVIEWERS || {})[name]) || '#5B6472';
+  const ivTag = (iv, warn) => `<span class="ivp" style="--iv:${ivColor(iv)}">${warn ? '⚠ ' : ''}${esc(iv)}</span>`;
+  const plainWhere = b => { const v = venueBy(venueOf(b)); return v ? (v.askLocation ? (b.location || `${v.short || v.name} – location not given`) : (v.short || v.name) + (b.location ? ` (${b.location})` : '')) : (b.location || ''); };
   const sameSlot = (a, b) => a.event_id === b.event_id && a.date === b.date && a.time === b.time;
   const ivBusy = (evId, date, time, iv, ignoreId) => iv ? inSlot(evId, date, time, ignoreId).filter(x => interviewerOf(x) === iv) : [];
   const clashes = b => active(b) && interviewerOf(b) ? S.bookings.filter(x => x.id !== b.id && active(x) && sameSlot(x, b) && interviewerOf(x) === interviewerOf(b)) : [];
@@ -317,7 +320,9 @@
     const brands = eventBrands(e);
     Object.keys(counts).forEach(b => { if (!brands.includes(b)) brands.push(b); });
     $('#legend').innerHTML = brands.map(b => `<button type="button" data-brand="${esc(b)}" class="${S.brand === b ? 'on' : ''}" style="${brandStyle(b)}" aria-pressed="${S.brand === b}">
-      <i></i>${esc(brandInfo(b).short)} <b>${counts[b] || 0}</b></button>`).join('');
+      <i></i>${esc(brandInfo(b).short)} <b>${counts[b] || 0}</b></button>`).join('') +
+      [...new Set(VENUES.flatMap(v => v.interviewers || []).concat(evBookings.filter(active).map(interviewerOf)).filter(Boolean))].map(i =>
+        `<button type="button" data-iv="${esc(i)}" class="ivkey ${S.iv === i ? 'on' : ''}" style="--c:${ivColor(i)}" aria-pressed="${S.iv === i}"><i></i>${esc(i)} <b>${evBookings.filter(b => active(b) && interviewerOf(b) === i).length}</b></button>`).join('');
     const bf = $('#brandFilter');
     bf.innerHTML = '<option value="">All brands</option>' + brands.map(b => `<option>${esc(b)}</option>`).join('');
     bf.value = S.brand;
@@ -353,12 +358,13 @@
     const info = brandInfo(b.brand), m = matches(b);
     const iv = interviewerOf(b), clash = clashes(b);
     const cls = ['chip', b.status === 'Tentative' ? 'tentative' : '', b.status === 'Done' ? 'done' : '', clash.length ? 'clash' : '', (S.brand || S.iv || S.q) && !m ? 'dim' : '', S.q && m ? 'hit' : ''].join(' ');
-    const sub = [esc(b.company), venueText(b), esc(b.guest_title)].filter(Boolean).join(' · ');
-    const tip = `${b.brand} – ${b.guest_name}${b.status === 'Tentative' ? ' (tentative)' : b.status === 'Done' ? ' (done)' : ''}${iv ? ` · interviewer: ${iv}` : ''}` +
+    const sub = [esc(b.company), esc(b.guest_title)].filter(Boolean).join(' · ');
+    const tip = `${b.brand} – ${b.guest_name}${b.status === 'Tentative' ? ' (tentative)' : b.status === 'Done' ? ' (done)' : ''}${iv ? ` · interviewer: ${iv}` : ''}${plainWhere(b) ? ` · ${plainWhere(b)}` : ''}` +
       (clash.length ? ` · ${iv} is also booked for ${clash.map(x => x.guest_name).join(', ')} in this slot` : '');
     return `<button type="button" class="${cls}" style="${brandStyle(b.brand)}" data-view="${esc(b.id)}" title="${esc(tip)}">
-      <span class="who"><span class="tag">${esc(info.short)}</span>${iv ? `<span class="iv">${clash.length ? '⚠ ' : ''}${esc(iv)}</span>` : ''}${b.status === 'Done' ? '<span class="tick" aria-label="Done">✓</span>' : ''}${esc(b.guest_name)}</span>
-      <span class="sub">${sub || '&nbsp;'}</span></button>`;
+      <span class="who"><span class="tag">${esc(info.short)}</span>${b.status === 'Done' ? '<span class="tick" aria-label="Done">✓</span>' : ''}${esc(b.guest_name)}</span>
+      <span class="sub">${sub || '&nbsp;'}</span>
+      ${iv || venueText(b) ? `<span class="where">${iv ? ivTag(iv, clash.length) : ''}<span class="loc">📍 ${venueText(b) || '–'}</span></span>` : ''}</button>`;
   }
 
   function renderDay(e, d, slots, cap) {
@@ -383,7 +389,8 @@
     const head = `<tr><th class="t">Time</th>${days.map(d => `<th>${d === todayISO() ? '<em class="today">Today</em> ' : ''}${esc(dayLabel(d))}</th>`).join('')}</tr>`;
     const body = slots.map(t => `<tr><td class="t">${t}</td>${days.map(d => {
       const bs = all.filter(b => b.date === d && b.time === t), free = cap - bs.length;
-      const dots = bs.map(b => `<span class="dot ${b.status === 'Tentative' ? 'tentative' : ''} ${b.status === 'Done' ? 'done' : ''}" style="${brandStyle(b.brand)}" title="${esc(`${b.brand} – ${b.guest_name}, ${b.company}${interviewerOf(b) ? ` · ${interviewerOf(b)}` : ''}`)}">${esc(brandInfo(b.brand).short.slice(0, 3))}</span>`).join('');
+      const dots = bs.map(b => { const iv = interviewerOf(b);
+        return `<span class="dot ${iv ? 'ivd' : ''} ${clashes(b).length ? 'clash' : ''} ${b.status === 'Tentative' ? 'tentative' : ''} ${b.status === 'Done' ? 'done' : ''}" style="${brandStyle(b.brand)}${iv ? `;--iv:${ivColor(iv)}` : ''}" title="${esc(`${b.brand} – ${b.guest_name}, ${b.company}${iv ? ` · ${iv}` : ''}${plainWhere(b) ? ` · ${plainWhere(b)}` : ''}`)}">${esc(iv ? iv.slice(0, 1) : brandInfo(b.brand).short.slice(0, 3))}</span>`; }).join('');
       return `<td><button type="button" class="ov-cell ${free <= 0 ? 'full' : ''}" data-goto="${d}|${t}" aria-label="${esc(dayLabel(d))} ${t}: ${bs.length} of ${cap} booked">${dots}<span class="freeN">${free <= 0 ? 'Full' : (bs.length ? `${free} free` : '')}</span></button></td>`;
     }).join('')}</tr>`).join('');
     const orphans = all.filter(b => !days.includes(b.date) || !slots.includes(b.time));
@@ -626,7 +633,10 @@
     $('#editEventBtn').addEventListener('click', () => ev() && openEvent(ev()));
     $('#refreshBtn').addEventListener('click', async () => { if (await refresh()) { S.eventId = pickEvent(S.eventId); if (ev()) S.day = pickDay(ev(), S.day); render(); } });
     $('#dayTabs').addEventListener('click', x => { const t = x.target.closest('[data-day]'); if (t) { S.day = t.dataset.day; render(); } });
-    $('#legend').addEventListener('click', x => { const t = x.target.closest('[data-brand]'); if (t) { S.brand = S.brand === t.dataset.brand ? '' : t.dataset.brand; render(); } });
+    $('#legend').addEventListener('click', x => {
+      const t = x.target.closest('[data-brand]'); if (t) { S.brand = S.brand === t.dataset.brand ? '' : t.dataset.brand; render(); }
+      const k = x.target.closest('[data-iv]'); if (k) { S.iv = S.iv === k.dataset.iv ? '' : k.dataset.iv; render(); }
+    });
     $('#brandFilter').addEventListener('change', x => { S.brand = x.target.value; render(); });
     $('#ivFilter').addEventListener('change', x => { S.iv = x.target.value; render(); });
     let st; $('#search').addEventListener('input', x => { clearTimeout(st); st = setTimeout(() => { S.q = x.target.value.trim(); render(); }, 120); });

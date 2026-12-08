@@ -27,6 +27,9 @@ window.BOOKING_CONFIG = {
     { name: "Client's booth", short: "Client's booth", interviewers: ["Mina"], askLocation: true }
   ],
 
+  // Each interviewer's colour on the calendar (anyone not listed gets a grey tag).
+  INTERVIEWERS: { Amal: "#0F7B6C", Mina: "#7A4AA0" },
+
   // Starting values for the "New event" form.
   DEFAULTS: { day_start: "10:00", day_end: "18:00", slot_minutes: 30, crews: 1 },
 
