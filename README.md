@@ -50,6 +50,8 @@ The **Events** and **Bookings** tabs are created on the first visit.
 
 **After changing styles.css, config.js or app.js:** bump the `?v=` stamp on their tags in `index.html`, so browsers load the new files instead of a cached copy (GitHub Pages caches files for 10 minutes).
 
+**Admin page:** events are created and edited only on `admin.html` (https://bncmediagroup.github.io/interview-booking/admin.html); the public page has no New event / Edit event buttons. `admin.html` is generated: after editing `index.html`, run `python3 tools/make_admin.py`. It hides the buttons, it doesn't lock anything: the Sheet script still accepts event changes from anyone who calls it.
+
 ## Settings (`config.js`)
 
 | Setting | What it does |

@@ -4,6 +4,7 @@
   'use strict';
 
   const CFG = window.BOOKING_CONFIG || {};
+  const ADMIN = !!window.BOOKING_ADMIN;   // admin.html sets this: only there can events be created or edited
   const BRANDS = CFG.BRANDS || [];
   const DEF = Object.assign({ day_start: '10:00', day_end: '18:00', slot_minutes: 30, crews: 1 }, CFG.DEFAULTS || {});
   const VENUES = Array.isArray(CFG.VENUES) ? CFG.VENUES.filter(v => v && v.name) : [];
@@ -310,7 +311,7 @@
   /* ------------------------------------------------------------ render */
   function render() {
     $('#appTitle').textContent = CFG.TITLE || 'Interview Bookings';
-    document.title = (ev() ? `${ev().name} – ` : '') + (CFG.TITLE || 'Interview Bookings');
+    document.title = (ADMIN ? 'Admin · ' : '') + (ev() ? `${ev().name} – ` : '') + (CFG.TITLE || 'Interview Bookings');
     $('#appOrg').textContent = CFG.ORG || '';
     $('#demoBanner').hidden = !API.demo;
     if (API.seeded) $('#demoBanner').innerHTML = '<strong>Not connected to the booking sheet yet.</strong> This is the GITEX schedule from the interview tracker. Anything you book or change here stays on this device only until the Google Sheet is connected.';
@@ -319,10 +320,14 @@
     sel.innerHTML = S.events.map(e => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(dateRange(e))}</option>`).join('');
     sel.value = S.eventId || '';
     sel.hidden = !S.events.length;
-    $('#editEventBtn').hidden = !ev();
+    $('#editEventBtn').hidden = !ADMIN || !ev();
+    $('#newEventBtn').hidden = !ADMIN;
 
     const e = ev();
     $('#empty').hidden = !!e || !S.loaded;
+    $('#emptyNewEvent').hidden = !ADMIN;
+    $('#emptyText').textContent = ADMIN ? 'Create the trade show first: its days, daily hours, how many interviews can run at once, and which brands are booking.'
+      : 'There is no event to book yet. Ask the organiser to set one up.';
     $('#eventView').hidden = !e;
     if (!e) return;
 
