@@ -101,8 +101,15 @@
   function demoApi() {
     const now = () => new Date().toISOString().slice(0, 19);
     const id = () => Math.random().toString(36).slice(2, 12);
+    const SEED = window.BOOKING_SEED;
+    const KEY = SEED ? `${LS_DEMO}:${SEED.version || 'seed'}` : LS_DEMO;
     function load() {
-      try { const s = JSON.parse(localStorage.getItem(LS_DEMO)); if (s && s.events) return s; } catch (_) { /* fresh start */ }
+      try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.events) return s; } catch (_) { /* fresh start */ }
+      if (SEED) {
+        const s = JSON.parse(JSON.stringify({ events: SEED.events || [], bookings: SEED.bookings || [] }));
+        localStorage.setItem(KEY, JSON.stringify(s));
+        return s;
+      }
       const start = todayISO(), ev = {
         id: 'demo', name: 'Demo Expo', venue: 'Sample venue', start_date: start, end_date: addDays(start, 2),
         day_start: '10:00', day_end: '18:00', slot_minutes: '30', crews: '2',
@@ -118,13 +125,14 @@
           mk(addDays(start, 1), '11:00', bs[0], 'Fourth Sample', 'CTO', 'Mock Systems', 'Hall 3, D7')
         ]
       };
-      localStorage.setItem(LS_DEMO, JSON.stringify(s));
+      localStorage.setItem(KEY, JSON.stringify(s));
       return s;
     }
-    const save = s => localStorage.setItem(LS_DEMO, JSON.stringify(s));
+    const save = s => localStorage.setItem(KEY, JSON.stringify(s));
     const reply = (s, extra) => Promise.resolve(Object.assign({ ok: true, events: s.events, bookings: s.bookings }, extra || {}));
     return {
       demo: true,
+      seeded: !!SEED,
       list: () => reply(load()),
       post: body => new Promise(resolve => setTimeout(resolve, 150)).then(() => {
         const s = load();
@@ -254,6 +262,7 @@
     document.title = (ev() ? `${ev().name} – ` : '') + (CFG.TITLE || 'Interview Bookings');
     $('#appOrg').textContent = CFG.ORG || '';
     $('#demoBanner').hidden = !API.demo;
+    if (API.seeded) $('#demoBanner').innerHTML = '<strong>Not connected to the booking sheet yet.</strong> This is the GITEX schedule from the interview tracker. Anything you book or change here stays on this device only until the Google Sheet is connected.';
 
     const sel = $('#eventSel');
     sel.innerHTML = S.events.map(e => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(dateRange(e))}</option>`).join('');
