@@ -41,7 +41,7 @@ window.BOOKING_CONFIG = {
   INTERVIEWERS: { Amal: "#0F7B6C", Mina: "#7A4AA0", Kasun: "#B42318" },
 
   // Starting values for the "New event" form.
-  DEFAULTS: { day_start: "10:00", day_end: "18:00", slot_minutes: 30, crews: 1 },
+  DEFAULTS: { day_start: "09:00", day_end: "17:00", slot_minutes: 30, crews: 1 },
 
   // How often the page re-reads the sheet so everyone sees new bookings.
   REFRESH_SECONDS: 30

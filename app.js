@@ -6,7 +6,7 @@
   const CFG = window.BOOKING_CONFIG || {};
   const ADMIN = !!window.BOOKING_ADMIN;   // admin.html sets this: only there can events be created or edited
   const BRANDS = CFG.BRANDS || [];
-  const DEF = Object.assign({ day_start: '10:00', day_end: '18:00', slot_minutes: 30, crews: 1 }, CFG.DEFAULTS || {});
+  const DEF = Object.assign({ day_start: '09:00', day_end: '17:00', slot_minutes: 30, crews: 1 }, CFG.DEFAULTS || {});
   const VENUES = Array.isArray(CFG.VENUES) ? CFG.VENUES.filter(v => v && v.name) : [];
   const LS_NAME = 'ib-booked-by', LS_EVENT = 'ib-last-event', LS_DEMO = 'ib-demo-v1';
 
@@ -75,7 +75,6 @@
   const gapOf = (a, b) => Math.min(bufFor(a), bufFor(b));
   const BUFFER_MAX = Math.max(BUFFER, ...Object.keys(BRAND_BUF).map(bufFor));
   const gapText = g => g ? `less than ${g} minutes apart` : 'at the same time';
-  const DURS = [15, 20, 30, 45, 60, 90];
   const evOf = id => (S.events || []).find(e => e.id === id) || {};
   const durOf = (b, e) => Math.max(5, +b.duration || +(e || evOf(b.event_id)).slot_minutes || 30);
   const sMin = b => mins(b.time), eMin = (b, e) => sMin(b) + durOf(b, e);
@@ -118,8 +117,8 @@
 
   // the hint under the start time follows the picked brand's gap (Business Today: back to back)
   function setTimeHint() {
-    const gap = bufFor(curBrand());
-    $('#timeHint').textContent = `5-minute steps. Times that clash${gap ? ` (or leave the interviewer less than ${gap} minutes between interviews)` : ''} are marked ⚠ – you can still book them.`;
+    const gap = bufFor(curBrand()), e = ev() || DEF;
+    $('#timeHint').textContent = `${+e.slot_minutes || 30}-minute slots, ${e.day_start}–${e.day_end}. Slots that clash${gap ? ` (or leave the interviewer less than ${gap} minutes between interviews)` : ''} are marked ⚠ – you can still book them.`;
   }
 
   // Missing details and a day outside the event are refused. Clashes are never refused (user 8 Dec: "for any bookings only give a warning
@@ -455,8 +454,10 @@
     f.date.innerHTML = eventDays(e).map(d => `<option value="${d}">${esc(dayLabel(d))}</option>`).join('');
     f.date.value = date;
     if (existing && !eventDays(e).includes(existing.date)) f.date.value = eventDays(e)[0];
-    const dur0 = existing ? durOf(existing, e) : (+e.slot_minutes || 30), durs = DURS.includes(dur0) ? DURS : DURS.concat(dur0).sort((a, b) => a - b);
+    // every interview is one slot (user 8 Dec: "keep the time slots as 30-minute slots only ... from 9 a.m. to 5 p.m."); an older booking keeps its own length
+    const slot = +e.slot_minutes || 30, dur0 = existing ? durOf(existing, e) : slot, durs = dur0 === slot ? [slot] : [slot, dur0];
     f.duration.innerHTML = durs.map(m => `<option value="${m}">${m} min</option>`).join(''); f.duration.value = String(dur0);
+    f.duration.closest('label').hidden = durs.length === 1;
     const brands = eventBrands(e);
     if (existing && !brands.includes(existing.brand)) brands.push(existing.brand);
     $('#brandRadios').innerHTML = brands.map((b, i) => `<label style="${brandStyle(b)}"><input type="radio" name="brand" value="${esc(b)}" ${brands.length === 1 && !i ? 'checked' : ''}><i></i>${esc(b)}</label>`).join('');
@@ -486,8 +487,12 @@
   function fillTimes(want) {
     const e = ev(), f = $('#bookForm'), d = f.date.value, cap = capacity(e), ivs = ivsFor(curVenue(), curBrand()), id = editing && editing.id, dur = curDur();
     const html = [];
-    const d0 = mins(e.day_start), d1 = mins(e.day_end), lo = Math.max(0, d0 - 60), hi = Math.max(d1, want ? mins(want) + 5 : 0);
-    for (let s = lo; s < hi && s < 24 * 60; s += 5) {
+    // starts on the slot grid only (day_start, +30 min ... last slot ending at day_end); an existing booking's off-grid time stays offered as itself
+    const d0 = mins(e.day_start), d1 = mins(e.day_end), step = +e.slot_minutes || 30, starts = [];
+    for (let s = d0; s + step <= d1; s += step) starts.push(s);
+    if (want && !starts.includes(mins(want))) starts.push(mins(want));
+    starts.sort((a, b) => a - b);
+    for (const s of starts) {
       const t = hhmm(s), cur = isCurrent(d, t), left = cap - peak(near(S.bookings, e.id, d, s, s + dur, id), s, s + dur);
       const freeIv = ivs.filter(i => !ivBusy(e.id, d, s, s + dur, i, id, S.bookings, curBrand()).length || (cur && interviewerOf(editing) === i));
       const why = [s < d0 ? `before ${e.day_start}` : s + dur > d1 ? `ends after ${e.day_end}` : '', left <= 0 ? 'full' : '', ivs.length && !freeIv.length ? `${ivs.join(' & ')} busy` : ''].filter(Boolean).join(', ');
