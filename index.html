@@ -50,6 +50,9 @@
         <label class="field-inline">Brand
           <select id="brandFilter"><option value="">All brands</option></select>
         </label>
+        <label class="field-inline">Interviewer
+          <select id="ivFilter"><option value="">Everyone</option></select>
+        </label>
         <label class="field-inline grow">Find
           <input id="search" type="search" placeholder="Guest, company, stand, booked by…">
         </label>
@@ -82,10 +85,16 @@
           <label>Guest name <span class="req">*</span><input name="guest_name" required maxlength="120" autocomplete="off"></label>
           <label>Job title<input name="guest_title" maxlength="160" autocomplete="off" placeholder="e.g. CEO"></label>
         </div>
+        <label>Company <span class="req">*</span><input name="company" required maxlength="160" autocomplete="off"></label>
+        <fieldset class="brand-pick">
+          <legend>Where is the interview? <span class="req">*</span></legend>
+          <div id="venueRadios" class="brand-radios venue-radios"></div>
+        </fieldset>
         <div class="row2">
-          <label>Company <span class="req">*</span><input name="company" required maxlength="160" autocomplete="off"></label>
-          <label>Stand / location<input name="location" maxlength="160" autocomplete="off" placeholder="e.g. Hall 33, C35"></label>
+          <label>Interviewer<select name="interviewer"></select></label>
+          <label><span id="locLabel">Location details</span><input name="location" maxlength="160" autocomplete="off"></label>
         </div>
+        <p class="hint" id="venueHint"></p>
         <div class="row2">
           <label>PR / contact<input name="contact" maxlength="200" autocomplete="off" placeholder="Name, phone or email"></label>
           <label>Booked by <span class="req">*</span><input name="booked_by" required maxlength="80" autocomplete="name"></label>

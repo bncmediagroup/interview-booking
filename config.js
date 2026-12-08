@@ -20,6 +20,13 @@ window.BOOKING_CONFIG = {
     { name: "Entrepreneur UK", short: "Ent UK", color: "#0E162C" }
   ],
 
+  // Where an interview can happen, and who runs it there. The first interviewer is the default.
+  // `askLocation`: the booker types where it is (hall, stand number, how to find it).
+  VENUES: [
+    { name: "Entrepreneur booth", short: "Ent booth", interviewers: ["Amal", "Mina"] },
+    { name: "Client's booth", short: "Client's booth", interviewers: ["Mina"], askLocation: true }
+  ],
+
   // Starting values for the "New event" form.
   DEFAULTS: { day_start: "10:00", day_end: "18:00", slot_minutes: 30, crews: 1 },
 

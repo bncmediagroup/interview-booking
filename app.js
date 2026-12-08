@@ -6,6 +6,7 @@
   const CFG = window.BOOKING_CONFIG || {};
   const BRANDS = CFG.BRANDS || [];
   const DEF = Object.assign({ day_start: '10:00', day_end: '18:00', slot_minutes: 30, crews: 1 }, CFG.DEFAULTS || {});
+  const VENUES = Array.isArray(CFG.VENUES) ? CFG.VENUES.filter(v => v && v.name) : [];
   const LS_NAME = 'ib-booked-by', LS_EVENT = 'ib-last-event', LS_DEMO = 'ib-demo-v1';
 
   const $ = (s, el = document) => el.querySelector(s);
@@ -68,7 +69,28 @@
   const inSlot = (evId, date, time, ignoreId) => S.bookings.filter(b => b.event_id === evId && b.date === date && b.time === time && active(b) && b.id !== ignoreId);
   const clean = (v, max = 200) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 
-  function checkBooking(ev, b, all, ignoreId) {
+  /* where + who: each venue has its interviewers (config.js VENUES); the first one is the default */
+  const venueBy = name => VENUES.find(v => v.name === name) || null;
+  const ivsOf = name => ((venueBy(name) || {}).interviewers || []).filter(Boolean);
+  function venueOf(b) {
+    if (b.venue_type || !VENUES.length) return b.venue_type || '';
+    // older rows have only a free-text location: "Entrepreneur stand" means the booth, anything else the client's booth
+    const booth = VENUES.find(v => !v.askLocation), client = VENUES.find(v => v.askLocation);
+    const key = booth ? booth.name.split(/\s+/)[0].toLowerCase() : '';
+    return booth && key && String(b.location || '').toLowerCase().includes(key) ? booth.name : (client || VENUES[0]).name;
+  }
+  const interviewerOf = b => b.interviewer || ivsOf(venueOf(b))[0] || '';
+  const sameSlot = (a, b) => a.event_id === b.event_id && a.date === b.date && a.time === b.time;
+  const ivBusy = (evId, date, time, iv, ignoreId) => iv ? inSlot(evId, date, time, ignoreId).filter(x => interviewerOf(x) === iv) : [];
+  const clashes = b => active(b) && interviewerOf(b) ? S.bookings.filter(x => x.id !== b.id && active(x) && sameSlot(x, b) && interviewerOf(x) === interviewerOf(b)) : [];
+  function venueText(b) {
+    const v = venueBy(venueOf(b));
+    if (!v) return esc(b.location);
+    if (v.askLocation) return b.location ? esc(b.location) : `<span class="nolo">${esc(v.short || v.name)} – location not given</span>`;
+    return esc(v.short || v.name) + (b.location && !String(b.location).toLowerCase().includes(v.name.split(/\s+/)[0].toLowerCase()) ? ` (${esc(b.location)})` : '');
+  }
+
+  function checkBooking(ev, b, all, ignoreId, prev) {
     const need = (v, label) => { if (!v) throw new Error(`${label} is required.`); };
     need(b.brand, 'Brand'); need(b.guest_name, 'Guest name'); need(b.company, 'Company'); need(b.booked_by, 'Booked by');
     if (!eventDays(ev).includes(b.date)) throw new Error(`${b.date} is not a day of ${ev.name}.`);
@@ -77,6 +99,12 @@
     const taken = all.filter(x => x.event_id === ev.id && x.date === b.date && x.time === b.time && active(x) && x.id !== ignoreId);
     if (taken.length >= capacity(ev)) {
       throw new Error(`That slot is already full (${taken.length} of ${capacity(ev)} booked: ${taken.map(x => `${x.brand} - ${x.guest_name}`).join(', ')}). Pick another time.`);
+    }
+    const iv = b.interviewer, unchanged = prev && prev.date === b.date && prev.time === b.time && interviewerOf(prev) === iv;
+    const busy = iv && !unchanged ? taken.filter(x => interviewerOf(x) === iv) : [];
+    if (busy.length) {
+      const other = ivsOf(b.venue_type).filter(i => i !== iv && !taken.some(x => interviewerOf(x) === i));
+      throw new Error(`${iv} already has an interview at ${b.time} (${busy.map(x => `${x.guest_name}, ${x.company}`).join('; ')}). Pick another time${other.length ? ` or ${other.join(' or ')} as the interviewer` : ''}.`);
     }
   }
 
@@ -141,12 +169,13 @@
           if (!ev) throw new Error('Event not found.');
           const b = fields(src);
           if (body.action === 'book') {
+            if (VENUES.length && !b.venue_type) throw new Error('Pick where the interview is.');
             checkBooking(ev, b, s.bookings, null);
             Object.assign(b, { id: id(), created_at: now(), updated_at: now() }); s.bookings.push(b);
           } else {
             const i = s.bookings.findIndex(x => x.id === src.id);
             if (i < 0) throw new Error('Booking not found.');
-            checkBooking(ev, b, s.bookings, src.id);
+            checkBooking(ev, b, s.bookings, src.id, s.bookings[i]);
             s.bookings[i] = Object.assign(b, { id: src.id, created_at: s.bookings[i].created_at, updated_at: now() });
           }
           save(s); return reply(s, { booking: b });
@@ -176,6 +205,7 @@
       event_id: clean(src.event_id, 40), date: clean(src.date, 10), time: clean(src.time, 5), brand: clean(src.brand, 80),
       guest_name: clean(src.guest_name, 120), guest_title: clean(src.guest_title, 160), company: clean(src.company, 160),
       location: clean(src.location, 160), contact: clean(src.contact, 200), booked_by: clean(src.booked_by, 80),
+      venue_type: clean(src.venue_type, 60), interviewer: clean(src.interviewer, 60),
       status: ['Confirmed', 'Tentative', 'Done'].includes(src.status) ? src.status : 'Confirmed', notes: clean(src.notes, 1000)
     };
   }
@@ -191,7 +221,7 @@
   const API = CFG.API_URL ? remoteApi(CFG.API_URL) : demoApi();
 
   /* ------------------------------------------------------------ state */
-  const S = { events: [], bookings: [], eventId: null, day: null, brand: '', q: '', lastSync: null, busy: false };
+  const S = { events: [], bookings: [], eventId: null, day: null, brand: '', iv: '', q: '', lastSync: null, busy: false };
   const ev = () => S.events.find(e => e.id === S.eventId) || null;
 
   function setData(res) {
@@ -291,6 +321,11 @@
     const bf = $('#brandFilter');
     bf.innerHTML = '<option value="">All brands</option>' + brands.map(b => `<option>${esc(b)}</option>`).join('');
     bf.value = S.brand;
+    const ivList = [...new Set(VENUES.flatMap(v => v.interviewers || []).concat(evBookings.map(interviewerOf)).filter(Boolean))];
+    const ivCount = i => evBookings.filter(b => interviewerOf(b) === i).length;
+    $('#ivFilter').innerHTML = '<option value="">Everyone</option>' + ivList.map(i => `<option value="${esc(i)}">${esc(i)} (${ivCount(i)})</option>`).join('');
+    $('#ivFilter').value = S.iv;
+    $('#ivFilter').closest('label').hidden = !ivList.length;
 
     const perDay = slots.length * cap;
     $('#dayTabs').innerHTML = [`<button type="button" class="day-tab" data-day="all" aria-current="${S.day === 'all'}"><strong>All days</strong><span>${evBookings.length} of ${perDay * days.length}</span></button>`]
@@ -308,19 +343,22 @@
 
   function matches(b) {
     if (S.brand && b.brand !== S.brand) return false;
+    if (S.iv && interviewerOf(b) !== S.iv) return false;
     if (!S.q) return true;
     const q = S.q.toLowerCase();
-    return [b.guest_name, b.guest_title, b.company, b.location, b.contact, b.booked_by, b.notes, b.brand].some(v => String(v || '').toLowerCase().includes(q));
+    return [b.guest_name, b.guest_title, b.company, b.location, b.contact, b.booked_by, b.notes, b.brand, venueOf(b), interviewerOf(b)].some(v => String(v || '').toLowerCase().includes(q));
   }
 
   function chip(b) {
     const info = brandInfo(b.brand), m = matches(b);
-    const cls = ['chip', b.status === 'Tentative' ? 'tentative' : '', b.status === 'Done' ? 'done' : '', (S.brand || S.q) && !m ? 'dim' : '', S.q && m ? 'hit' : ''].join(' ');
-    const sub = [b.company, b.guest_title, b.location].filter(Boolean).join(' · ');
-    return `<button type="button" class="${cls}" style="${brandStyle(b.brand)}" data-view="${esc(b.id)}"
-      title="${esc(`${b.brand} – ${b.guest_name}${b.status === 'Tentative' ? ' (tentative)' : b.status === 'Done' ? ' (done)' : ''}`)}">
-      <span class="who"><span class="tag">${esc(info.short)}</span>${b.status === 'Done' ? '<span class="tick" aria-label="Done">✓</span>' : ''}${esc(b.guest_name)}</span>
-      <span class="sub">${esc(sub) || '&nbsp;'}</span></button>`;
+    const iv = interviewerOf(b), clash = clashes(b);
+    const cls = ['chip', b.status === 'Tentative' ? 'tentative' : '', b.status === 'Done' ? 'done' : '', clash.length ? 'clash' : '', (S.brand || S.iv || S.q) && !m ? 'dim' : '', S.q && m ? 'hit' : ''].join(' ');
+    const sub = [esc(b.company), venueText(b), esc(b.guest_title)].filter(Boolean).join(' · ');
+    const tip = `${b.brand} – ${b.guest_name}${b.status === 'Tentative' ? ' (tentative)' : b.status === 'Done' ? ' (done)' : ''}${iv ? ` · interviewer: ${iv}` : ''}` +
+      (clash.length ? ` · ${iv} is also booked for ${clash.map(x => x.guest_name).join(', ')} in this slot` : '');
+    return `<button type="button" class="${cls}" style="${brandStyle(b.brand)}" data-view="${esc(b.id)}" title="${esc(tip)}">
+      <span class="who"><span class="tag">${esc(info.short)}</span>${iv ? `<span class="iv">${clash.length ? '⚠ ' : ''}${esc(iv)}</span>` : ''}${b.status === 'Done' ? '<span class="tick" aria-label="Done">✓</span>' : ''}${esc(b.guest_name)}</span>
+      <span class="sub">${sub || '&nbsp;'}</span></button>`;
   }
 
   function renderDay(e, d, slots, cap) {
@@ -345,7 +383,7 @@
     const head = `<tr><th class="t">Time</th>${days.map(d => `<th>${d === todayISO() ? '<em class="today">Today</em> ' : ''}${esc(dayLabel(d))}</th>`).join('')}</tr>`;
     const body = slots.map(t => `<tr><td class="t">${t}</td>${days.map(d => {
       const bs = all.filter(b => b.date === d && b.time === t), free = cap - bs.length;
-      const dots = bs.map(b => `<span class="dot ${b.status === 'Tentative' ? 'tentative' : ''} ${b.status === 'Done' ? 'done' : ''}" style="${brandStyle(b.brand)}" title="${esc(`${b.brand} – ${b.guest_name}, ${b.company}`)}">${esc(brandInfo(b.brand).short.slice(0, 3))}</span>`).join('');
+      const dots = bs.map(b => `<span class="dot ${b.status === 'Tentative' ? 'tentative' : ''} ${b.status === 'Done' ? 'done' : ''}" style="${brandStyle(b.brand)}" title="${esc(`${b.brand} – ${b.guest_name}, ${b.company}${interviewerOf(b) ? ` · ${interviewerOf(b)}` : ''}`)}">${esc(brandInfo(b.brand).short.slice(0, 3))}</span>`).join('');
       return `<td><button type="button" class="ov-cell ${free <= 0 ? 'full' : ''}" data-goto="${d}|${t}" aria-label="${esc(dayLabel(d))} ${t}: ${bs.length} of ${cap} booked">${dots}<span class="freeN">${free <= 0 ? 'Full' : (bs.length ? `${free} free` : '')}</span></button></td>`;
     }).join('')}</tr>`).join('');
     const orphans = all.filter(b => !days.includes(b.date) || !slots.includes(b.time));
@@ -373,6 +411,12 @@
     $('#brandRadios').innerHTML = brands.map((b, i) => `<label style="${brandStyle(b)}"><input type="radio" name="brand" value="${esc(b)}" ${brands.length === 1 && !i ? 'checked' : ''}><i></i>${esc(b)}</label>`).join('');
     const v = existing || {};
     ['guest_name', 'guest_title', 'company', 'location', 'contact', 'notes'].forEach(k => { f[k].value = v[k] || ''; });
+    const venues = VENUES.map(x => x.name), cur = existing ? venueOf(existing) : (venues[0] || '');
+    if (cur && !venues.includes(cur)) venues.push(cur);
+    $('#venueRadios').innerHTML = venues.map(n => `<label><input type="radio" name="venue_type" value="${esc(n)}" ${n === cur ? 'checked' : ''}><i></i>${esc(n)}</label>`).join('');
+    $('#venueRadios').closest('fieldset').hidden = !venues.length;
+    fillTimes(time);
+    fillIv(existing ? interviewerOf(existing) : '');
     f.booked_by.value = v.booked_by || localStorage.getItem(LS_NAME) || '';
     f.status.value = ['Tentative', 'Done'].includes(v.status) ? v.status : 'Confirmed';
     if (v.brand) $$('input[name="brand"]', f).forEach(r => { r.checked = r.value === v.brand; });
@@ -381,24 +425,57 @@
     (existing ? f.guest_name : ($('input[name="brand"]:checked', f) ? f.guest_name : $('input[name="brand"]', f)))?.focus();
   }
 
+  const curVenue = () => ($('input[name="venue_type"]:checked', $('#bookForm')) || {}).value || '';
+  const isCurrent = (d, t) => !!editing && editing.date === d && editing.time === t;
+  let movedFrom = '';   // the time the booker had, when it isn't free for the chosen location
+
   function fillTimes(want) {
-    const e = ev(), f = $('#bookForm'), d = f.date.value, cap = capacity(e);
+    const e = ev(), f = $('#bookForm'), d = f.date.value, cap = capacity(e), ivs = ivsOf(curVenue()), id = editing && editing.id;
     f.time.innerHTML = eventSlots(e).map(t => {
-      const n = inSlot(e.id, d, t, editing && editing.id).length, left = cap - n;
-      return `<option value="${t}" ${left <= 0 ? 'disabled' : ''}>${t}–${slotEnd(e, t)}${left <= 0 ? '  (full)' : cap > 1 ? `  (${left} of ${cap} free)` : ''}</option>`;
+      const n = inSlot(e.id, d, t, id).length, left = cap - n;
+      const freeIv = ivs.filter(i => !ivBusy(e.id, d, t, i, id).length || (isCurrent(d, t) && interviewerOf(editing) === i));
+      const blocked = left <= 0 ? 'full' : ivs.length && !freeIv.length ? `${ivs.join(' & ')} busy` : '';
+      const note = blocked ? (isCurrent(d, t) ? 'current' : blocked) : cap > 1 ? `${left} of ${cap} free` : '';
+      return `<option value="${t}" ${blocked && !isCurrent(d, t) ? 'disabled' : ''}>${t}–${slotEnd(e, t)}${note ? `  (${note})` : ''}</option>`;
     }).join('');
     const opts = $$('option', f.time);
     const ok = opts.find(o => o.value === want && !o.disabled) || opts.find(o => !o.disabled);
     if (ok) f.time.value = ok.value; else f.time.value = want || '';
+    movedFrom = want && ok && ok.value !== want ? want : '';
+    fillIv(f.interviewer.value);
+  }
+
+  // interviewer list for the chosen venue; anyone already booked in this slot is greyed out
+  function fillIv(prefer) {
+    const e = ev(), f = $('#bookForm'), venue = curVenue(), v = venueBy(venue), d = f.date.value, t = f.time.value, id = editing && editing.id;
+    const ivs = ivsOf(venue).slice();
+    if (prefer && !ivs.includes(prefer) && editing && interviewerOf(editing) === prefer && venueOf(editing) === venue) ivs.push(prefer);
+    const busy = i => ivBusy(e.id, d, t, i, id).length > 0 && !(isCurrent(d, t) && interviewerOf(editing) === i);
+    f.interviewer.innerHTML = ivs.length ? ivs.map(i => `<option value="${esc(i)}" ${busy(i) ? 'disabled' : ''}>${esc(i)}${busy(i) ? ' – busy at this time' : ''}</option>`).join('')
+      : '<option value="">–</option>';
+    const opts = $$('option', f.interviewer);
+    const ok = opts.find(o => o.value === prefer && !o.disabled) || opts.find(o => !o.disabled) || opts[0];
+    f.interviewer.value = ok ? ok.value : '';
+    f.interviewer.disabled = ivs.length < 2;
+    const ask = !!(v && v.askLocation);
+    $('#locLabel').textContent = ask ? `${venue} location` : `${venue || 'Location'} details (optional)`;
+    f.location.placeholder = ask ? 'Hall, stand number, how to find it' : 'Only if there is something to add';
+    $('#venueHint').textContent = !ivs.length ? '' : ivs.length > 1 ? `${ivs[0]} runs the ${venue}; ${ivs.slice(1).join(' or ')} can also take it.`
+      : `${venue} interviews are done by ${ivs[0]}.${ask ? ` Say where the booth is so ${ivs[0]} can find it.` : ''}`;
     slotNote();
   }
 
   function slotNote() {
-    const e = ev(), f = $('#bookForm'), others = inSlot(e.id, f.date.value, f.time.value, editing && editing.id);
-    const el = $('#slotNote'), full = others.length >= capacity(e) || !$$('option', f.time).some(o => !o.disabled);
-    el.classList.toggle('warn', full);
-    el.textContent = !$$('option', f.time).some(o => !o.disabled) ? 'Every slot on this day is full – pick another day.'
-      : others.length ? `Also in this slot: ${others.map(x => `${x.brand} – ${x.guest_name}`).join(', ')}` : '';
+    const e = ev(), f = $('#bookForm'), d = f.date.value, t = f.time.value, others = inSlot(e.id, d, t, editing && editing.id);
+    const iv = f.interviewer.value, ivClash = iv && !(isCurrent(d, t) && interviewerOf(editing) === iv) ? others.filter(x => interviewerOf(x) === iv) : [];
+    const none = !$$('option', f.time).some(o => !o.disabled);
+    const el = $('#slotNote');
+    el.classList.toggle('warn', none || others.length >= capacity(e) || ivClash.length > 0);
+    if (movedFrom && !none) el.classList.add('warn');
+    el.textContent = none ? 'No free slot on this day for this location – pick another day or location.'
+      : movedFrom ? `${movedFrom} isn't free for this location, so the time moved to ${t}. Pick another time if that doesn't suit.`
+      : ivClash.length ? `${iv} is already booked at ${t}: ${ivClash.map(x => `${x.guest_name} (${x.company})`).join(', ')}.`
+      : others.length ? `Also in this slot: ${others.map(x => `${x.brand} – ${x.guest_name}${interviewerOf(x) ? ` (${interviewerOf(x)})` : ''}`).join(', ')}` : '';
   }
 
   async function submitBook(evt) {
@@ -407,10 +484,14 @@
     const brand = ($('input[name="brand"]:checked', f) || {}).value || '';
     const b = fields({
       event_id: e.id, date: f.date.value, time: f.time.value, brand, guest_name: f.guest_name.value, guest_title: f.guest_title.value,
-      company: f.company.value, location: f.location.value, contact: f.contact.value, booked_by: f.booked_by.value, status: f.status.value, notes: f.notes.value
+      company: f.company.value, location: f.location.value, contact: f.contact.value, booked_by: f.booked_by.value, status: f.status.value, notes: f.notes.value,
+      venue_type: curVenue(), interviewer: f.interviewer.value
     });
     err.textContent = '';
-    try { checkBooking(e, b, S.bookings, editing && editing.id); } catch (x) { err.textContent = x.message; return; }
+    try {
+      if (VENUES.length && !b.venue_type) throw new Error('Pick where the interview is.');
+      checkBooking(e, b, S.bookings, editing && editing.id, editing);
+    } catch (x) { err.textContent = x.message; return; }
     btn.disabled = true; btn.textContent = 'Saving…'; sync('Saving…');
     try {
       const res = await API.post(editing ? { action: 'update', booking: Object.assign(b, { id: editing.id }) } : { action: 'book', booking: b });
@@ -419,7 +500,7 @@
       $('#bookDlg').close();
       S.day = b.date;
       render();
-      toast(`${editing ? 'Saved' : 'Booked'}: ${b.guest_name} (${brandInfo(b.brand).short}), ${dayLabel(b.date)} ${b.time}`);
+      toast(`${editing ? 'Saved' : 'Booked'}: ${b.guest_name} (${brandInfo(b.brand).short}), ${dayLabel(b.date)} ${b.time}${b.interviewer ? ` with ${b.interviewer}` : ''}`);
       flash(b.time);
     } catch (x) {
       err.textContent = x.message; sync();
@@ -447,7 +528,8 @@
       ['When', `${esc(dayLabel(b.date))}, ${esc(b.time)}–${esc(slotEnd(e, b.time))}`],
       ['Guest', esc(b.guest_name) + (b.guest_title ? `, ${esc(b.guest_title)}` : '')],
       ['Company', esc(b.company)],
-      ['Stand / location', esc(b.location) || '–'],
+      ['Where', venueBy(venueOf(b)) ? `${esc(venueOf(b))}${b.location ? ` – ${esc(b.location)}` : venueBy(venueOf(b)).askLocation ? ' – <span class="nolo">location not given</span>' : ''}` : esc(b.location) || '–'],
+      ['Interviewer', interviewerOf(b) ? esc(interviewerOf(b)) + (clashes(b).length ? ` <span class="nolo">⚠ also booked for ${esc(clashes(b).map(x => x.guest_name).join(', '))} in this slot</span>` : '') : '–'],
       ['PR / contact', esc(b.contact) || '–'],
       ['Status', `<span class="status-${esc(b.status)}">${esc(b.status)}</span>`],
       ['Booked by', esc(b.booked_by) + (b.created_at ? ` <span class="meta">· ${esc(b.created_at.slice(0, 16).replace('T', ' '))}</span>` : '')],
@@ -524,7 +606,8 @@
     const e = ev(); if (!e) return;
     const rows = S.bookings.filter(b => b.event_id === e.id && active(b)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     const cols = [['Date', b => b.date], ['Day', b => dayLabel(b.date)], ['Time', b => b.time], ['Ends', b => slotEnd(e, b.time)], ['Brand', b => b.brand],
-      ['Guest name', b => b.guest_name], ['Job title', b => b.guest_title], ['Company', b => b.company], ['Stand / location', b => b.location],
+      ['Guest name', b => b.guest_name], ['Job title', b => b.guest_title], ['Company', b => b.company],
+      ['Where', b => venueOf(b)], ['Location details', b => b.location], ['Interviewer', b => interviewerOf(b)],
       ['PR / contact', b => b.contact], ['Status', b => b.status], ['Booked by', b => b.booked_by], ['Notes', b => b.notes]];
     const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const csv = '﻿' + [cols.map(c => c[0]).join(',')].concat(rows.map(b => cols.map(c => q(c[1](b))).join(','))).join('\r\n');
@@ -545,6 +628,7 @@
     $('#dayTabs').addEventListener('click', x => { const t = x.target.closest('[data-day]'); if (t) { S.day = t.dataset.day; render(); } });
     $('#legend').addEventListener('click', x => { const t = x.target.closest('[data-brand]'); if (t) { S.brand = S.brand === t.dataset.brand ? '' : t.dataset.brand; render(); } });
     $('#brandFilter').addEventListener('change', x => { S.brand = x.target.value; render(); });
+    $('#ivFilter').addEventListener('change', x => { S.iv = x.target.value; render(); });
     let st; $('#search').addEventListener('input', x => { clearTimeout(st); st = setTimeout(() => { S.q = x.target.value.trim(); render(); }, 120); });
     $('#grid').addEventListener('click', x => {
       const book = x.target.closest('[data-book]'), view = x.target.closest('[data-view]'), go = x.target.closest('[data-goto]');
@@ -559,7 +643,9 @@
     $('#printBtn').addEventListener('click', () => window.print());
     $('#bookForm').addEventListener('submit', submitBook);
     $('#bookForm').date.addEventListener('change', () => fillTimes($('#bookForm').time.value));
-    $('#bookForm').time.addEventListener('change', slotNote);
+    $('#bookForm').time.addEventListener('change', () => { movedFrom = ''; fillIv($('#bookForm').interviewer.value); });
+    $('#bookForm').interviewer.addEventListener('change', slotNote);
+    $('#venueRadios').addEventListener('change', () => fillTimes($('#bookForm').time.value));
     $('#eventForm').addEventListener('submit', submitEvent);
     $('#addBrandBtn').addEventListener('click', addBrand);
     $('#extraBrand').addEventListener('keydown', x => { if (x.key === 'Enter') { x.preventDefault(); addBrand(); } });

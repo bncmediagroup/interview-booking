@@ -11,10 +11,11 @@ A shared booking calendar for trade-show interviews. Whoever books an interview 
 - **Events:** each event has its days, daily hours, 30-minute slots, a number of interviews that can run at once, and the brands booking at it.
 - **Day view:** one row per slot, showing every booking in it, free places as **+ Book** buttons, and a booked count such as `1/2`.
 - **All-days view:** the whole event at a glance. Click any cell to open that day and slot.
-- **Booking form:** brand, guest name, job title, company, stand, PR contact, who booked it, status (Confirmed or Tentative), and notes. Times that are already full can't be picked.
+- **Booking form:** brand, guest name, job title, company, where the interview is, the interviewer, location details, PR contact, who booked it, status (Confirmed or Tentative), and notes. Times that are already full can't be picked.
+- **Location and interviewer:** the booker picks a location from `VENUES` in `config.js`, and the interviewer follows from it (at GITEX: the Entrepreneur booth is Amal's, and Mina can take it too; at the client's booth it's Mina, and the booker says where the booth is). One interviewer can't be in two interviews in the same slot, so those times are greyed out; older double bookings are flagged with a ⚠.
 - **No double-booking:** the Sheet script re-checks capacity under a lock on every write. If two people grab the last place at the same moment, the second one is told the slot is full.
 - **Cancelling** frees the slot but keeps the row in the sheet, marked `Cancelled` with who cancelled it and when.
-- **Find tools:** filter by brand and search across guests, companies, stands and bookers.
+- **Find tools:** filter by brand or interviewer, and search across guests, companies, locations and bookers.
 - **Exports:** a CSV of the event's bookings for Excel, and a printable run sheet of one day.
 - **Updates:** the page re-reads the sheet every 30 seconds. Each day and event has its own shareable link (`#e=<event>&d=<day>`).
 

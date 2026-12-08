@@ -14,7 +14,8 @@
 var EVENT_COLS = ['id', 'name', 'venue', 'start_date', 'end_date', 'day_start', 'day_end',
                   'slot_minutes', 'crews', 'brands', 'notes', 'created_at', 'updated_at'];
 var BOOKING_COLS = ['id', 'event_id', 'date', 'time', 'brand', 'guest_name', 'guest_title', 'company',
-                    'location', 'contact', 'booked_by', 'status', 'notes', 'created_at', 'updated_at'];
+                    'location', 'contact', 'booked_by', 'status', 'notes', 'created_at', 'updated_at',
+                    'venue_type', 'interviewer'];
 var STATUSES = ['Confirmed', 'Tentative', 'Done', 'Cancelled'];
 
 // Leave empty when the script is attached to the sheet (Extensions > Apps Script).
@@ -79,6 +80,17 @@ function sheet_(name, cols) {
     sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
     sh.setFrozenRows(1);
     sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@');   // keep dates/times as plain text
+  } else {
+    // columns added in later versions go on the end of an existing tab
+    var head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+    var missing = cols.filter(function (c) { return head.indexOf(c) < 0; });
+    if (missing.length) {
+      var at = head.length;
+      while (at > 0 && !head[at - 1]) at--;   // right after the last named column
+      at += 1;
+      sh.getRange(1, at, 1, missing.length).setValues([missing]).setFontWeight('bold');
+      sh.getRange(1, at, sh.getMaxRows(), missing.length).setNumberFormat('@');
+    }
   }
   return sh;
 }
@@ -156,7 +168,7 @@ function slots_(ev) {
   return out;
 }
 
-function checkSlot_(ev, b, ignoreId) {
+function checkSlot_(ev, b, ignoreId, cur) {
   if (days_(ev).indexOf(b.date) < 0) throw new Error(b.date + ' is not a day of ' + ev.name + '.');
   if (slots_(ev).indexOf(b.time) < 0) throw new Error(b.time + ' is not a slot of ' + ev.name + '.');
   if (b.status === 'Cancelled') return;
@@ -167,6 +179,15 @@ function checkSlot_(ev, b, ignoreId) {
   if (taken.length >= cap) {
     throw new Error('That slot is already full (' + taken.length + ' of ' + cap + ' booked: ' +
       taken.map(function (x) { return x.brand + ' - ' + x.guest_name; }).join(', ') + '). Pick another time.');
+  }
+  // one interviewer can't be in two interviews at once (an unchanged old booking is left alone)
+  var unchanged = cur && cur.date === b.date && cur.time === b.time && cur.interviewer === b.interviewer;
+  if (b.interviewer && !unchanged) {
+    var busy = taken.filter(function (x) { return x.interviewer === b.interviewer; });
+    if (busy.length) {
+      throw new Error(b.interviewer + ' already has an interview at ' + b.time + ' (' +
+        busy.map(function (x) { return x.guest_name + ', ' + x.company; }).join('; ') + '). Pick another time or interviewer.');
+    }
   }
 }
 
@@ -201,7 +222,9 @@ function bookingFields_(src) {
     contact: clean_(src.contact, 200),
     booked_by: need_(clean_(src.booked_by, 80), 'Booked by'),
     status: status,
-    notes: clean_(src.notes, 1000)
+    notes: clean_(src.notes, 1000),
+    venue_type: clean_(src.venue_type, 60),
+    interviewer: clean_(src.interviewer, 60)
   };
 }
 
@@ -226,7 +249,7 @@ function update_(src) {
   var b = bookingFields_(src);
   if (b.event_id !== cur.event_id) throw new Error('A booking cannot move to another event.');
   var ev = eventById_(b.event_id);
-  checkSlot_(ev, b, id);
+  checkSlot_(ev, b, id, cur);
   b.id = id;
   b.created_at = cur.created_at;
   b.updated_at = now_();
