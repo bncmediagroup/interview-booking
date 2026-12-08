@@ -459,12 +459,14 @@
     if (existing && !eventDays(e).includes(existing.date)) f.date.value = eventDays(e)[0];
     const dur0 = existing ? durOf(existing, e) : (+e.slot_minutes || 30), durs = DURS.includes(dur0) ? DURS : DURS.concat(dur0).sort((a, b) => a - b);
     f.duration.innerHTML = durs.map(m => `<option value="${m}">${m} min</option>`).join(''); f.duration.value = String(dur0);
-    setTimeHint();
-    fillTimes(time);
     const brands = eventBrands(e);
     if (existing && !brands.includes(existing.brand)) brands.push(existing.brand);
     $('#brandRadios').innerHTML = brands.map((b, i) => `<label style="${brandStyle(b)}"><input type="radio" name="brand" value="${esc(b)}" ${brands.length === 1 && !i ? 'checked' : ''}><i></i>${esc(b)}</label>`).join('');
     const v = existing || {};
+    // pick the brand BEFORE working out the free times: the gap between interviews depends on it
+    if (v.brand) $$('input[name="brand"]', f).forEach(r => { r.checked = r.value === v.brand; });
+    if (S.brand && !existing) $$('input[name="brand"]', f).forEach(r => { r.checked = r.value === S.brand; });
+    setTimeHint();
     ['guest_name', 'guest_title', 'company', 'location', 'contact', 'notes'].forEach(k => { f[k].value = v[k] || ''; });
     const venues = VENUES.map(x => x.name), cur = existing ? venueOf(existing) : (venues[0] || '');
     if (cur && !venues.includes(cur)) venues.push(cur);
@@ -474,8 +476,6 @@
     fillIv(existing ? interviewerOf(existing) : '');
     f.booked_by.value = v.booked_by || localStorage.getItem(LS_NAME) || '';
     f.status.value = ['Tentative', 'Done'].includes(v.status) ? v.status : 'Confirmed';
-    if (v.brand) $$('input[name="brand"]', f).forEach(r => { r.checked = r.value === v.brand; });
-    if (S.brand && !existing) $$('input[name="brand"]', f).forEach(r => { r.checked = r.value === S.brand; });
     $('#bookDlg').showModal();
     (existing ? f.guest_name : ($('input[name="brand"]:checked', f) ? f.guest_name : $('input[name="brand"]', f)))?.focus();
   }
