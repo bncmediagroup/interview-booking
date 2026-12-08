@@ -386,12 +386,14 @@
     const step = +e.slot_minutes || 30, inHours = b => sMin(b) >= mins(e.day_start) && eMin(b, e) <= mins(e.day_end);
     const rows = slots.map(t => {
       const rs = mins(t), re = rs + step;
-      // every booking that runs during this half-hour shows here in full (09:50-10:20 sits under both 09:30 and 10:00)
-      const bs = day.filter(b => inHours(b) && sMin(b) < re && eMin(b, e) > rs);
+      const bs = day.filter(b => inHours(b) && sMin(b) >= rs && sMin(b) < re);
+      const cont = day.filter(b => inHours(b) && sMin(b) < rs && eMin(b, e) > rs);
       const running = peak(near(day, e.id, d, rs, re, null), rs, re), free = Math.max(0, cap - running);
-      const cells = bs.map(chip).concat(Array.from({ length: free }, () =>
+      const cells = cont.map(b => `<button type="button" class="chip cont" style="${brandStyle(b.brand)}" data-view="${esc(b.id)}" title="${esc(`${span(b, e)} ${b.guest_name} – still running`)}">
+          <span class="who">↳ ${esc(b.guest_name)} until ${esc(endOf(b, e))}${interviewerOf(b) ? ` · ${esc(interviewerOf(b))}` : ''}</span></button>`)
+        .concat(bs.map(chip)).concat(Array.from({ length: free }, () =>
         `<button type="button" class="free" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} from ${t}">+ Book</button>`)).join('');
-      const lanes = Math.max(cap, bs.length + free);
+      const lanes = Math.max(cap, cont.length + bs.length + free);
       return `<div class="slot ${free ? '' : 'full'} ${t.endsWith(':00') ? 'hour' : ''}" id="slot-${t.replace(':', '')}">
         <div class="time">${t}<small>to ${slotEnd(e, t)}</small></div>
         <div class="lanes" style="--lanes:${Math.min(lanes, 4)}">${cells}</div>
@@ -407,7 +409,7 @@
     const head = `<tr><th class="t">Time</th>${days.map(d => `<th>${d === todayISO() ? '<em class="today">Today</em> ' : ''}${esc(dayLabel(d))}</th>`).join('')}</tr>`;
     const step = +e.slot_minutes || 30;
     const body = slots.map(t => `<tr><td class="t">${t}</td>${days.map(d => {
-      const rs = mins(t), re = rs + step, bs = all.filter(b => b.date === d && sMin(b) < re && eMin(b, e) > rs);
+      const rs = mins(t), re = rs + step, bs = all.filter(b => b.date === d && sMin(b) >= rs && sMin(b) < re);
       const free = cap - peak(near(all, e.id, d, rs, re, null), rs, re);
       const dots = bs.map(b => { const iv = interviewerOf(b);
         return `<span class="dot ${iv ? 'ivd' : ''} ${clashes(b).length ? 'clash' : ''} ${b.status === 'Tentative' ? 'tentative' : ''} ${b.status === 'Done' ? 'done' : ''}" style="${brandStyle(b.brand)}${iv ? `;--iv:${ivColor(iv)}` : ''}" title="${esc(`${span(b, e)} ${b.brand} – ${b.guest_name}, ${b.company}${iv ? ` · ${iv}` : ''}${plainWhere(b) ? ` · ${plainWhere(b)}` : ''}`)}">${esc(iv ? iv.slice(0, 1) : brandInfo(b.brand).short.slice(0, 3))}</span>`; }).join('');
