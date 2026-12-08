@@ -1,5 +1,7 @@
 # Interview Bookings
 
+**Live:** https://bncmediagroup.github.io/interview-booking/ (moved from beanz2188.github.io on 8 Dec 2026; the old link forwards here).
+
 A shared booking calendar for trade-show interviews. Whoever books an interview (sales, PR, editorial) opens one link, picks the **brand**, the **day** and the **exact start time** (5-minute steps) and length, and fills in the guest. Everyone sees the same calendar. No more interviews can run at once than the event has crews, and each interviewer gets a **15-minute buffer** between interviews.
 
 - **The page** is a static site in this repo, served by GitHub Pages. No build step and no dependencies.
