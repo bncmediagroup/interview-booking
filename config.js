@@ -33,6 +33,10 @@ window.BOOKING_CONFIG = {
   // Minutes one interviewer needs between two interviews (to move, reset and brief). Times closer than this are greyed out.
   BUFFER_MINUTES: 15,
 
+  // Brands that need a different gap (minutes) between one interviewer's interviews. 0 = back to back is fine (still never two at once).
+  // Keep in step with BRAND_BUFFER in apps-script/Code.gs.
+  BRAND_BUFFER_MINUTES: { "Business Today": 0 },
+
   // Each interviewer's colour on the calendar (anyone not listed gets a grey tag).
   INTERVIEWERS: { Amal: "#0F7B6C", Mina: "#7A4AA0", Kasun: "#B42318" },
 

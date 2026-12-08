@@ -69,6 +69,12 @@
   const active = b => b.status !== 'Cancelled';
   // exact times: a booking starts at its `time` (any 5-minute mark) and runs `duration` minutes (default: the event's slot length)
   const BUFFER = CFG.BUFFER_MINUTES === undefined || CFG.BUFFER_MINUTES === '' ? 15 : Math.max(0, +CFG.BUFFER_MINUTES || 0);
+  // brands with their own gap (config BRAND_BUFFER_MINUTES, e.g. Business Today: 0 = back to back is fine); two bookings need the smaller of their brands' gaps
+  const BRAND_BUF = CFG.BRAND_BUFFER_MINUTES || {};
+  const bufFor = brand => Object.prototype.hasOwnProperty.call(BRAND_BUF, brand) ? Math.max(0, +BRAND_BUF[brand] || 0) : BUFFER;
+  const gapOf = (a, b) => Math.min(bufFor(a), bufFor(b));
+  const BUFFER_MAX = Math.max(BUFFER, ...Object.keys(BRAND_BUF).map(bufFor));
+  const gapText = g => g ? `less than ${g} minutes apart` : 'at the same time';
   const DURS = [15, 20, 30, 45, 60, 90];
   const evOf = id => (S.events || []).find(e => e.id === id) || {};
   const durOf = (b, e) => Math.max(5, +b.duration || +(e || evOf(b.event_id)).slot_minutes || 30);
@@ -99,14 +105,22 @@
   const ivColor = name => ((CFG.INTERVIEWERS || {})[name]) || '#5B6472';
   const ivTag = (iv, warn) => `<span class="ivp" style="--iv:${ivColor(iv)}">${warn ? '⚠ ' : ''}${esc(iv)}</span>`;
   const plainWhere = b => { const v = venueBy(venueOf(b)); return v ? (v.askLocation ? (b.location || `${v.short || v.name} – location not given`) : (v.short || v.name) + (b.location ? ` (${b.location})` : '')) : (b.location || ''); };
-  // an interviewer's other interviews that overlap [s, e) or sit closer than BUFFER minutes to it
-  const ivBusy = (evId, date, s, e, iv, ignoreId, list = S.bookings) => iv ? near(list, evId, date, s, e, ignoreId, BUFFER).filter(x => interviewerOf(x) === iv) : [];
-  const clashes = b => active(b) && interviewerOf(b) ? ivBusy(b.event_id, b.date, sMin(b), eMin(b), interviewerOf(b), b.id) : [];
+  // an interviewer's other interviews that overlap [s, e) or sit closer to it than the gap the two brands need
+  const ivBusy = (evId, date, s, e, iv, ignoreId, list = S.bookings, brand = '') => iv ? near(list, evId, date, s, e, ignoreId, BUFFER_MAX)
+    .filter(x => { const g = gapOf(brand, x.brand); return interviewerOf(x) === iv && sMin(x) < e + g && s < eMin(x) + g; }) : [];
+  const clashes = b => active(b) && interviewerOf(b) ? ivBusy(b.event_id, b.date, sMin(b), eMin(b), interviewerOf(b), b.id, S.bookings, b.brand) : [];
   function venueText(b) {
     const v = venueBy(venueOf(b));
     if (!v) return esc(b.location);
     if (v.askLocation) return b.location ? esc(b.location) : `<span class="nolo">${esc(v.short || v.name)} – location not given</span>`;
     return esc(v.short || v.name) + (b.location && !String(b.location).toLowerCase().includes(v.name.split(/\s+/)[0].toLowerCase()) ? ` (${esc(b.location)})` : '');
+  }
+
+  // the hint under the start time follows the picked brand's gap (Business Today: back to back)
+  function setTimeHint() {
+    const gap = bufFor(curBrand());
+    $('#timeHint').textContent = gap ? `5-minute steps. Each interviewer gets ${gap} minutes between interviews, so times too close to another one are greyed out.`
+      : `5-minute steps. ${curBrand()} interviews can run back to back (never two at once).`;
   }
 
   function checkBooking(ev, b, all, ignoreId, prev) {
@@ -122,10 +136,10 @@
       throw new Error(`${capacity(ev)} interview${capacity(ev) > 1 ? 's are' : ' is'} already running then (${over.map(x => `${span(x, ev)} ${x.guest_name}`).join(', ')}). Pick another time.`);
     }
     const iv = b.interviewer, unchanged = prev && prev.date === b.date && prev.time === b.time && durOf(prev, ev) === d && interviewerOf(prev) === iv;
-    const busy = iv && !unchanged ? ivBusy(ev.id, b.date, s, e, iv, ignoreId, all) : [];
+    const busy = iv && !unchanged ? ivBusy(ev.id, b.date, s, e, iv, ignoreId, all, b.brand) : [];
     if (busy.length) {
-      const other = ivsFor(b.venue_type, b.brand).filter(i => i !== iv && !ivBusy(ev.id, b.date, s, e, i, ignoreId, all).length);
-      throw new Error(`${iv} has ${busy.map(x => `${x.guest_name} (${x.company}) at ${span(x, ev)}`).join(' and ')}, and needs ${BUFFER} minutes between interviews. Pick another time${other.length ? ` or ${other.join(' or ')} as the interviewer` : ''}.`);
+      const other = ivsFor(b.venue_type, b.brand).filter(i => i !== iv && !ivBusy(ev.id, b.date, s, e, i, ignoreId, all, b.brand).length);
+      throw new Error(`${iv} has ${busy.map(x => `${x.guest_name} (${x.company}) at ${span(x, ev)}`).join(' and ')}${bufFor(b.brand) ? `, and needs ${bufFor(b.brand)} minutes between interviews` : ' at the same time'}. Pick another time${other.length ? ` or ${other.join(' or ')} as the interviewer` : ''}.`);
     }
   }
 
@@ -383,7 +397,7 @@
     const cls = ['chip', b.status === 'Tentative' ? 'tentative' : '', b.status === 'Done' ? 'done' : '', clash.length ? 'clash' : '', (S.brand || S.iv || S.q) && !m ? 'dim' : '', S.q && m ? 'hit' : ''].join(' ');
     const sub = [esc(b.company), esc(b.guest_title)].filter(Boolean).join(' · ');
     const tip = `${span(b)} ${b.brand} – ${b.guest_name}${b.status === 'Tentative' ? ' (tentative)' : b.status === 'Done' ? ' (done)' : ''}${iv ? ` · interviewer: ${iv}` : ''}${plainWhere(b) ? ` · ${plainWhere(b)}` : ''}` +
-      (clash.length ? ` · ${iv} also has ${clash.map(x => `${x.guest_name} at ${span(x)}`).join(', ')} (less than ${BUFFER} minutes apart)` : '');
+      (clash.length ? ` · ${iv} also has ${clash.map(x => `${x.guest_name} at ${span(x)}`).join(', ')} (${gapText(gapOf(b.brand, clash[0].brand))})` : '');
     return `<button type="button" class="${cls}" style="${brandStyle(b.brand)}" data-view="${esc(b.id)}" title="${esc(tip)}">
       <span class="who"><span class="tm">${esc(span(b))}</span><span class="tag">${esc(info.short)}</span>${b.status === 'Done' ? '<span class="tick" aria-label="Done">✓</span>' : ''}${esc(b.guest_name)}</span>
       <span class="sub">${sub || '&nbsp;'}</span>
@@ -445,7 +459,7 @@
     if (existing && !eventDays(e).includes(existing.date)) f.date.value = eventDays(e)[0];
     const dur0 = existing ? durOf(existing, e) : (+e.slot_minutes || 30), durs = DURS.includes(dur0) ? DURS : DURS.concat(dur0).sort((a, b) => a - b);
     f.duration.innerHTML = durs.map(m => `<option value="${m}">${m} min</option>`).join(''); f.duration.value = String(dur0);
-    $('#timeHint').textContent = BUFFER ? `5-minute steps. Each interviewer gets ${BUFFER} minutes between interviews, so times too close to another one are greyed out.` : '5-minute steps.';
+    setTimeHint();
     fillTimes(time);
     const brands = eventBrands(e);
     if (existing && !brands.includes(existing.brand)) brands.push(existing.brand);
@@ -477,7 +491,7 @@
     const html = [];
     for (let s = mins(e.day_start); s + dur <= mins(e.day_end); s += 5) {
       const t = hhmm(s), cur = isCurrent(d, t), left = cap - peak(near(S.bookings, e.id, d, s, s + dur, id), s, s + dur);
-      const freeIv = ivs.filter(i => !ivBusy(e.id, d, s, s + dur, i, id).length || (cur && interviewerOf(editing) === i));
+      const freeIv = ivs.filter(i => !ivBusy(e.id, d, s, s + dur, i, id, S.bookings, curBrand()).length || (cur && interviewerOf(editing) === i));
       const blocked = left <= 0 ? 'full' : ivs.length && !freeIv.length ? `${ivs.join(' & ')} busy` : '';
       html.push(`<option value="${t}" ${blocked && !cur ? 'disabled' : ''}>${t}–${hhmm(s + dur)}${blocked ? `  (${cur ? 'current' : blocked})` : ''}</option>`);
     }
@@ -494,7 +508,7 @@
     const e = ev(), f = $('#bookForm'), venue = curVenue(), v = venueBy(venue), d = f.date.value, t = f.time.value, id = editing && editing.id, s = mins(t), dur = curDur();
     const brand = curBrand(), own = brandIvs(brand).length > 0, ivs = ivsFor(venue, brand).slice();
     if (prefer && !ivs.includes(prefer) && editing && interviewerOf(editing) === prefer && venueOf(editing) === venue) ivs.push(prefer);
-    const busy = i => !!t && ivBusy(e.id, d, s, s + dur, i, id).length > 0 && !(isCurrent(d, t) && interviewerOf(editing) === i);
+    const busy = i => !!t && ivBusy(e.id, d, s, s + dur, i, id, S.bookings, curBrand()).length > 0 && !(isCurrent(d, t) && interviewerOf(editing) === i);
     f.interviewer.innerHTML = ivs.length ? ivs.map(i => `<option value="${esc(i)}" ${busy(i) ? 'disabled' : ''}>${esc(i)}${busy(i) ? ' – busy then' : ''}</option>`).join('')
       : '<option value="">–</option>';
     const opts = $$('option', f.interviewer);
@@ -512,14 +526,14 @@
   function slotNote() {
     const e = ev(), f = $('#bookForm'), d = f.date.value, t = f.time.value, s = mins(t), dur = curDur(), id = editing && editing.id;
     const others = t ? near(S.bookings, e.id, d, s, s + dur, id) : [];
-    const iv = f.interviewer.value, ivClash = t && iv && !(isCurrent(d, t) && interviewerOf(editing) === iv) ? ivBusy(e.id, d, s, s + dur, iv, id) : [];
+    const iv = f.interviewer.value, ivClash = t && iv && !(isCurrent(d, t) && interviewerOf(editing) === iv) ? ivBusy(e.id, d, s, s + dur, iv, id, S.bookings, curBrand()) : [];
     const none = !$$('option', f.time).some(o => !o.disabled);
     const el = $('#slotNote');
     el.classList.toggle('warn', none || peak(others, s, s + dur) >= capacity(e) || ivClash.length > 0);
     if (movedFrom && !none) el.classList.add('warn');
     el.textContent = none ? 'No free time on this day for this location and length – pick another day, location or a shorter length.'
       : movedFrom ? `${movedFrom} isn't free for this location, so the start moved to ${t}. Pick another time if that doesn't suit.`
-      : ivClash.length ? `${iv} has ${ivClash.map(x => `${x.guest_name} (${x.company}) at ${span(x)}`).join(' and ')} – less than ${BUFFER} minutes apart.`
+      : ivClash.length ? `${iv} has ${ivClash.map(x => `${x.guest_name} (${x.company}) at ${span(x)}`).join(' and ')} – ${gapText(gapOf(curBrand(), ivClash[0].brand))}.`
       : others.length ? `Also running then: ${others.map(x => `${span(x)} ${x.guest_name}${interviewerOf(x) ? ` (${interviewerOf(x)})` : ''}`).join(', ')}` : '';
   }
 
@@ -575,7 +589,7 @@
       ['Guest', esc(b.guest_name) + (b.guest_title ? `, ${esc(b.guest_title)}` : '')],
       ['Company', esc(b.company)],
       ['Where', venueBy(venueOf(b)) ? `${esc(venueOf(b))}${b.location ? ` – ${esc(b.location)}` : venueBy(venueOf(b)).askLocation ? ' – <span class="nolo">location not given</span>' : ''}` : esc(b.location) || '–'],
-      ['Interviewer', interviewerOf(b) ? esc(interviewerOf(b)) + (clashes(b).length ? ` <span class="nolo">⚠ also has ${esc(clashes(b).map(x => `${x.guest_name} at ${span(x, e)}`).join(', '))} – less than ${BUFFER} minutes apart</span>` : '') : '–'],
+      ['Interviewer', interviewerOf(b) ? esc(interviewerOf(b)) + (clashes(b).length ? ` <span class="nolo">⚠ also has ${esc(clashes(b).map(x => `${x.guest_name} at ${span(x, e)}`).join(', '))} – ${gapText(gapOf(b.brand, clashes(b)[0].brand))}</span>` : '') : '–'],
       ['PR / contact', esc(b.contact) || '–'],
       ['Status', `<span class="status-${esc(b.status)}">${esc(b.status)}</span>`],
       ['Booked by', esc(b.booked_by) + (b.created_at ? ` <span class="meta">· ${esc(b.created_at.slice(0, 16).replace('T', ' '))}</span>` : '')],
@@ -697,7 +711,7 @@
     $('#bookForm').interviewer.addEventListener('change', slotNote);
     $('#bookForm').duration.addEventListener('change', () => fillTimes($('#bookForm').time.value));
     $('#venueRadios').addEventListener('change', () => fillTimes($('#bookForm').time.value));
-    $('#brandRadios').addEventListener('change', () => fillTimes($('#bookForm').time.value));
+    $('#brandRadios').addEventListener('change', () => { setTimeHint(); fillTimes($('#bookForm').time.value); });
     $('#eventForm').addEventListener('submit', submitEvent);
     $('#addBrandBtn').addEventListener('click', addBrand);
     $('#extraBrand').addEventListener('keydown', x => { if (x.key === 'Enter') { x.preventDefault(); addBrand(); } });

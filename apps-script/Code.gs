@@ -18,6 +18,8 @@ var BOOKING_COLS = ['id', 'event_id', 'date', 'time', 'brand', 'guest_name', 'gu
                     'venue_type', 'interviewer', 'duration'];
 var STATUSES = ['Confirmed', 'Tentative', 'Done', 'Cancelled'];
 var BUFFER_MIN = 15;   // minutes one interviewer needs between two interviews (keep in step with BUFFER_MINUTES in config.js)
+var BRAND_BUFFER = { 'Business Today': 0 };   // brands with their own gap; 0 = back to back (keep in step with BRAND_BUFFER_MINUTES in config.js)
+function buf_(brand) { return Object.prototype.hasOwnProperty.call(BRAND_BUFFER, brand) ? Math.max(0, Number(BRAND_BUFFER[brand]) || 0) : BUFFER_MIN; }
 
 // Leave empty when the script is attached to the sheet (Extensions > Apps Script).
 // For a standalone script (script.google.com > New project), put the sheet's ID here:
@@ -196,10 +198,10 @@ function checkSlot_(ev, b, ignoreId, cur) {
   }
   var unchanged = cur && cur.date === b.date && cur.time === b.time && dur_(cur, ev) === d && cur.interviewer === b.interviewer;
   if (b.interviewer && !unchanged) {
-    var busy = day.filter(function (x) { return x.interviewer === b.interviewer && xs(x) < e + BUFFER_MIN && s < xe(x) + BUFFER_MIN; });
+    var busy = day.filter(function (x) { var g = Math.min(buf_(b.brand), buf_(x.brand)); return x.interviewer === b.interviewer && xs(x) < e + g && s < xe(x) + g; });
     if (busy.length) {
       throw new Error(b.interviewer + ' has ' + busy.map(function (x) { return x.guest_name + ' (' + x.company + ') at ' + x.time + '-' + hhmm_(xe(x)); }).join(' and ') +
-        ', and needs ' + BUFFER_MIN + ' minutes between interviews. Pick another time or interviewer.');
+        (buf_(b.brand) ? ', and needs ' + buf_(b.brand) + ' minutes between interviews' : ' at the same time') + '. Pick another time or interviewer.');
     }
   }
 }
