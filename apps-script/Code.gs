@@ -175,15 +175,17 @@ function dur_(b, ev) { return Math.max(5, Number(b.duration) || Number(ev.slot_m
 
 // exact times: a booking starts at `time` (any minute) and runs `duration` minutes. At most `crews` interviews at once,
 // and one interviewer's interviews at least BUFFER_MIN minutes apart (an unchanged booking is left alone).
+// Clashes never stop a booking (user 8 Dec: "for any bookings only give a warning dont prevent any bookings"): out of hours, a full slot and an
+// interviewer who is busy or too close to another interview come back as warnings. Only a day outside the event or a missing time is refused.
 function checkSlot_(ev, b, ignoreId, cur) {
   if (days_(ev).indexOf(b.date) < 0) throw new Error(b.date + ' is not a day of ' + ev.name + '.');
   var s = mins_(b.time);
   if (isNaN(s)) throw new Error('Pick a start time.');
-  var d = dur_(b, ev), e = s + d;
+  var d = dur_(b, ev), e = s + d, warn = [];
   if (s < mins_(ev.day_start) || e > mins_(ev.day_end)) {
-    throw new Error('Interviews run ' + ev.day_start + '-' + ev.day_end + ': a ' + d + '-minute interview at ' + b.time + ' would end at ' + hhmm_(e) + '. Pick an earlier time or a shorter length.');
+    warn.push('Outside the interview hours (' + ev.day_start + '-' + ev.day_end + '): ' + b.time + '-' + hhmm_(e) + '.');
   }
-  if (b.status === 'Cancelled') return;
+  if (b.status === 'Cancelled') return warn;
   var xs = function (x) { return mins_(x.time); }, xe = function (x) { return mins_(x.time) + dur_(x, ev); };
   var day = read_('Bookings', BOOKING_COLS).filter(function (x) {
     return x.event_id === ev.id && x.date === b.date && x.status !== 'Cancelled' && x.id !== ignoreId && !isNaN(xs(x));
@@ -194,16 +196,17 @@ function checkSlot_(ev, b, ignoreId, cur) {
     peak = Math.max(peak, over.filter(function (x) { return xs(x) <= t && t < xe(x); }).length);
   });
   if (peak >= cap) {
-    throw new Error(cap + ' interviews are already running then (' + over.map(function (x) { return x.time + ' ' + x.guest_name; }).join(', ') + '). Pick another time.');
+    warn.push(cap + ' interviews were already running then (' + over.map(function (x) { return x.time + ' ' + x.guest_name; }).join(', ') + ').');
   }
   var unchanged = cur && cur.date === b.date && cur.time === b.time && dur_(cur, ev) === d && cur.interviewer === b.interviewer;
   if (b.interviewer && !unchanged) {
     var busy = day.filter(function (x) { var g = Math.min(buf_(b.brand), buf_(x.brand)); return x.interviewer === b.interviewer && xs(x) < e + g && s < xe(x) + g; });
     if (busy.length) {
-      throw new Error(b.interviewer + ' has ' + busy.map(function (x) { return x.guest_name + ' (' + x.company + ') at ' + x.time + '-' + hhmm_(xe(x)); }).join(' and ') +
-        (buf_(b.brand) ? ', and needs ' + buf_(b.brand) + ' minutes between interviews' : ' at the same time') + '. Pick another time or interviewer.');
+      warn.push(b.interviewer + ' also has ' + busy.map(function (x) { return x.guest_name + ' (' + x.company + ') at ' + x.time + '-' + hhmm_(xe(x)); }).join(' and ') +
+        (buf_(b.brand) ? ' (less than ' + buf_(b.brand) + ' minutes apart)' : ' (at the same time)') + '.');
     }
   }
+  return warn;
 }
 
 /* ------------------------------------------------------------------ actions */
@@ -251,12 +254,12 @@ function book_(src) {
   if (String(ev.brands || '').split(',').map(function (s) { return s.trim(); }).indexOf(b.brand) < 0 && ev.brands) {
     throw new Error(b.brand + ' is not a brand of this event.');
   }
-  checkSlot_(ev, b, null);
+  var warnings = checkSlot_(ev, b, null);
   b.id = id_();
   b.created_at = now_();
   b.updated_at = b.created_at;
   write_('Bookings', BOOKING_COLS, b);
-  return { booking: b };
+  return { booking: b, warnings: warnings };
 }
 
 function update_(src) {
@@ -266,12 +269,12 @@ function update_(src) {
   var b = bookingFields_(src);
   if (b.event_id !== cur.event_id) throw new Error('A booking cannot move to another event.');
   var ev = eventById_(b.event_id);
-  checkSlot_(ev, b, id, cur);
+  var warnings = checkSlot_(ev, b, id, cur);
   b.id = id;
   b.created_at = cur.created_at;
   b.updated_at = now_();
   write_('Bookings', BOOKING_COLS, b, cur._row);
-  return { booking: b };
+  return { booking: b, warnings: warnings };
 }
 
 function cancel_(id, by) {

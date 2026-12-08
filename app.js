@@ -119,28 +119,25 @@
   // the hint under the start time follows the picked brand's gap (Business Today: back to back)
   function setTimeHint() {
     const gap = bufFor(curBrand());
-    $('#timeHint').textContent = gap ? `5-minute steps. Each interviewer gets ${gap} minutes between interviews, so times too close to another one are greyed out.`
-      : `5-minute steps. ${curBrand()} interviews can run back to back (never two at once).`;
+    $('#timeHint').textContent = `5-minute steps. Times that clash${gap ? ` (or leave the interviewer less than ${gap} minutes between interviews)` : ''} are marked ⚠ – you can still book them.`;
   }
 
+  // Missing details and a day outside the event are refused. Clashes are never refused (user 8 Dec: "for any bookings only give a warning
+  // dont prevent any bookings"): out of hours, a full slot and a busy interviewer come back as warnings, and the booking goes through.
   function checkBooking(ev, b, all, ignoreId, prev) {
     const need = (v, label) => { if (!v) throw new Error(`${label} is required.`); };
     need(b.brand, 'Brand'); need(b.guest_name, 'Guest name'); need(b.company, 'Company'); need(b.booked_by, 'Booked by');
     if (!eventDays(ev).includes(b.date)) throw new Error(`${b.date} is not a day of ${ev.name}.`);
     if (!/^\d{1,2}:\d{2}$/.test(b.time || '')) throw new Error('Pick a start time.');
-    const s = mins(b.time), d = durOf(b, ev), e = s + d;
-    if (s < mins(ev.day_start) || e > mins(ev.day_end)) throw new Error(`Interviews run ${ev.day_start}–${ev.day_end}: a ${d}-minute interview at ${b.time} would end at ${hhmm(e)}. Pick an earlier time or a shorter length.`);
-    if (b.status === 'Cancelled') return;
+    const s = mins(b.time), d = durOf(b, ev), e = s + d, warn = [];
+    if (s < mins(ev.day_start) || e > mins(ev.day_end)) warn.push(`Outside the interview hours (${ev.day_start}–${ev.day_end}): ${b.time}–${hhmm(e)}.`);
+    if (b.status === 'Cancelled') return warn;
     const over = near(all, ev.id, b.date, s, e, ignoreId);
-    if (peak(over, s, e) >= capacity(ev)) {
-      throw new Error(`${capacity(ev)} interview${capacity(ev) > 1 ? 's are' : ' is'} already running then (${over.map(x => `${span(x, ev)} ${x.guest_name}`).join(', ')}). Pick another time.`);
-    }
+    if (peak(over, s, e) >= capacity(ev)) warn.push(`${capacity(ev)} interview${capacity(ev) > 1 ? 's are' : ' is'} already running then (${over.map(x => `${span(x, ev)} ${x.guest_name}`).join(', ')}).`);
     const iv = b.interviewer, unchanged = prev && prev.date === b.date && prev.time === b.time && durOf(prev, ev) === d && interviewerOf(prev) === iv;
     const busy = iv && !unchanged ? ivBusy(ev.id, b.date, s, e, iv, ignoreId, all, b.brand) : [];
-    if (busy.length) {
-      const other = ivsFor(b.venue_type, b.brand).filter(i => i !== iv && !ivBusy(ev.id, b.date, s, e, i, ignoreId, all, b.brand).length);
-      throw new Error(`${iv} has ${busy.map(x => `${x.guest_name} (${x.company}) at ${span(x, ev)}`).join(' and ')}${bufFor(b.brand) ? `, and needs ${bufFor(b.brand)} minutes between interviews` : ' at the same time'}. Pick another time${other.length ? ` or ${other.join(' or ')} as the interviewer` : ''}.`);
-    }
+    if (busy.length) warn.push(`${iv} also has ${busy.map(x => `${x.guest_name} (${x.company}) at ${span(x, ev)}`).join(' and ')} – ${gapText(gapOf(b.brand, busy[0].brand))}.`);
+    return warn;
   }
 
   /* ------------------------------------------------------------ API: Apps Script, or localStorage demo */
@@ -415,15 +412,16 @@
       const cells = cont.map(b => `<button type="button" class="chip cont" style="${brandStyle(b.brand)}" data-view="${esc(b.id)}" title="${esc(`${span(b, e)} ${b.guest_name} – still running`)}">
           <span class="who">↳ ${esc(b.guest_name)} until ${esc(endOf(b, e))}${interviewerOf(b) ? ` · ${esc(interviewerOf(b))}` : ''}</span></button>`)
         .concat(bs.map(chip)).concat(Array.from({ length: free }, () =>
-        `<button type="button" class="free" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} from ${t}">+ Book</button>`)).join('');
-      const lanes = Math.max(cap, cont.length + bs.length + free);
+        `<button type="button" class="free" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} from ${t}">+ Book</button>`))
+        .concat(free ? [] : [`<button type="button" class="free over" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} from ${t} (all crews busy)" title="All ${cap} crews are busy then – you can still book">+ Book ⚠</button>`]).join('');
+      const lanes = Math.max(cap, cont.length + bs.length + Math.max(free, 1));
       return `<div class="slot ${free ? '' : 'full'} ${t.endsWith(':00') ? 'hour' : ''}" id="slot-${t.replace(':', '')}">
         <div class="time">${t}<small>to ${slotEnd(e, t)}</small></div>
         <div class="lanes" style="--lanes:${Math.min(lanes, 4)}">${cells}</div>
         <div class="cap" title="${running} of ${cap} running">${running}/${cap}</div></div>`;
     }).join('');
     const orphans = day.filter(b => !inHours(b));
-    return `<h3 class="print-day">${esc(e.name)} – ${esc(dayLabel(d))}</h3>${rows}` + (orphans.length ? `<div class="orphans"><h4>Booked outside this day's slots (the event hours changed) – open each one and move it</h4>
+    return `<h3 class="print-day">${esc(e.name)} – ${esc(dayLabel(d))}</h3>${rows}` + (orphans.length ? `<div class="orphans"><h4>Booked outside the interview hours</h4>
       <div class="lanes">${orphans.map(chip).join('')}</div></div>` : '');
   }
 
@@ -439,7 +437,7 @@
       return `<td><button type="button" class="ov-cell ${free <= 0 ? 'full' : ''}" data-goto="${d}|${t}" aria-label="${esc(dayLabel(d))} ${t}: ${bs.length} of ${cap} booked">${dots}<span class="freeN">${free <= 0 ? 'Full' : (bs.length ? `${free} free` : '')}</span></button></td>`;
     }).join('')}</tr>`).join('');
     const orphans = all.filter(b => !days.includes(b.date) || sMin(b) < mins(e.day_start) || eMin(b, e) > mins(e.day_end));
-    return `<table class="overview">${head}${body}</table>` + (orphans.length ? `<div class="orphans"><h4>Booked outside the event's days or hours (the event was edited) – open each one and move it</h4>
+    return `<table class="overview">${head}${body}</table>` + (orphans.length ? `<div class="orphans"><h4>Booked outside the event's days or hours</h4>
       <div class="lanes">${orphans.map(chip).join('')}</div></div>` : '');
   }
 
@@ -484,22 +482,21 @@
   const curBrand = () => ($('input[name="brand"]:checked', $('#bookForm')) || {}).value || '';
   const curDur = () => +$('#bookForm').duration.value || 30;
   const isCurrent = (d, t) => !!editing && editing.date === d && editing.time === t && durOf(editing) === curDur();
-  let movedFrom = '';   // the time the booker had, when it isn't free for the chosen location
 
   function fillTimes(want) {
     const e = ev(), f = $('#bookForm'), d = f.date.value, cap = capacity(e), ivs = ivsFor(curVenue(), curBrand()), id = editing && editing.id, dur = curDur();
     const html = [];
-    for (let s = mins(e.day_start); s + dur <= mins(e.day_end); s += 5) {
+    const d0 = mins(e.day_start), d1 = mins(e.day_end), lo = Math.max(0, d0 - 60), hi = Math.max(d1, want ? mins(want) + 5 : 0);
+    for (let s = lo; s < hi && s < 24 * 60; s += 5) {
       const t = hhmm(s), cur = isCurrent(d, t), left = cap - peak(near(S.bookings, e.id, d, s, s + dur, id), s, s + dur);
       const freeIv = ivs.filter(i => !ivBusy(e.id, d, s, s + dur, i, id, S.bookings, curBrand()).length || (cur && interviewerOf(editing) === i));
-      const blocked = left <= 0 ? 'full' : ivs.length && !freeIv.length ? `${ivs.join(' & ')} busy` : '';
-      html.push(`<option value="${t}" ${blocked && !cur ? 'disabled' : ''}>${t}–${hhmm(s + dur)}${blocked ? `  (${cur ? 'current' : blocked})` : ''}</option>`);
+      const why = [s < d0 ? `before ${e.day_start}` : s + dur > d1 ? `ends after ${e.day_end}` : '', left <= 0 ? 'full' : '', ivs.length && !freeIv.length ? `${ivs.join(' & ')} busy` : ''].filter(Boolean).join(', ');
+      html.push(`<option value="${t}" data-warn="${why && !cur ? 1 : ''}">${t}–${hhmm(s + dur)}${why ? `  (${cur ? 'current' : `⚠ ${why}`})` : ''}</option>`);
     }
     f.time.innerHTML = html.join('');
     const opts = $$('option', f.time);
-    const ok = opts.find(o => o.value === want && !o.disabled) || opts.find(o => !o.disabled && o.value >= (want || '')) || opts.find(o => !o.disabled);
+    const ok = opts.find(o => o.value === want) || opts.find(o => !o.dataset.warn && mins(o.value) >= d0) || opts.find(o => !o.dataset.warn) || opts[0];
     if (ok) f.time.value = ok.value; else f.time.value = want || '';
-    movedFrom = want && ok && ok.value !== want ? want : '';
     fillIv(f.interviewer.value);
   }
 
@@ -509,10 +506,10 @@
     const brand = curBrand(), own = brandIvs(brand).length > 0, ivs = ivsFor(venue, brand).slice();
     if (prefer && !ivs.includes(prefer) && editing && interviewerOf(editing) === prefer && venueOf(editing) === venue) ivs.push(prefer);
     const busy = i => !!t && ivBusy(e.id, d, s, s + dur, i, id, S.bookings, curBrand()).length > 0 && !(isCurrent(d, t) && interviewerOf(editing) === i);
-    f.interviewer.innerHTML = ivs.length ? ivs.map(i => `<option value="${esc(i)}" ${busy(i) ? 'disabled' : ''}>${esc(i)}${busy(i) ? ' – busy then' : ''}</option>`).join('')
+    f.interviewer.innerHTML = ivs.length ? ivs.map(i => `<option value="${esc(i)}" data-warn="${busy(i) ? 1 : ''}">${esc(i)}${busy(i) ? ' – ⚠ busy then' : ''}</option>`).join('')
       : '<option value="">–</option>';
     const opts = $$('option', f.interviewer);
-    const ok = opts.find(o => o.value === prefer && !o.disabled) || opts.find(o => !o.disabled) || opts[0];
+    const ok = opts.find(o => o.value === prefer) || opts.find(o => !o.dataset.warn) || opts[0];
     f.interviewer.value = ok ? ok.value : '';
     f.interviewer.disabled = ivs.length < 2;
     const ask = !!(v && v.askLocation);
@@ -527,14 +524,15 @@
     const e = ev(), f = $('#bookForm'), d = f.date.value, t = f.time.value, s = mins(t), dur = curDur(), id = editing && editing.id;
     const others = t ? near(S.bookings, e.id, d, s, s + dur, id) : [];
     const iv = f.interviewer.value, ivClash = t && iv && !(isCurrent(d, t) && interviewerOf(editing) === iv) ? ivBusy(e.id, d, s, s + dur, iv, id, S.bookings, curBrand()) : [];
-    const none = !$$('option', f.time).some(o => !o.disabled);
-    const el = $('#slotNote');
-    el.classList.toggle('warn', none || peak(others, s, s + dur) >= capacity(e) || ivClash.length > 0);
-    if (movedFrom && !none) el.classList.add('warn');
-    el.textContent = none ? 'No free time on this day for this location and length – pick another day, location or a shorter length.'
-      : movedFrom ? `${movedFrom} isn't free for this location, so the start moved to ${t}. Pick another time if that doesn't suit.`
-      : ivClash.length ? `${iv} has ${ivClash.map(x => `${x.guest_name} (${x.company}) at ${span(x)}`).join(' and ')} – ${gapText(gapOf(curBrand(), ivClash[0].brand))}.`
+    const el = $('#slotNote'), warn = [];
+    if (t && (s < mins(e.day_start) || s + dur > mins(e.day_end))) warn.push(`Outside the interview hours (${e.day_start}–${e.day_end}).`);
+    if (t && peak(others, s, s + dur) >= capacity(e)) warn.push(`${capacity(e)} interviews are already running then.`);
+    if (ivClash.length) warn.push(`${iv} also has ${ivClash.map(x => `${x.guest_name} (${x.company}) at ${span(x)}`).join(' and ')} – ${gapText(gapOf(curBrand(), ivClash[0].brand))}.`);
+    const next = warn.length ? $$('option', f.time).find(o => !o.dataset.warn && o.value > t && mins(o.value) >= mins(e.day_start)) : null;
+    el.classList.toggle('warn', warn.length > 0);
+    el.textContent = warn.length ? `⚠ ${warn.join(' ')} You can still book it${next ? ` – the next time without a clash is ${next.value}` : ''}.`
       : others.length ? `Also running then: ${others.map(x => `${span(x)} ${x.guest_name}${interviewerOf(x) ? ` (${interviewerOf(x)})` : ''}`).join(', ')}` : '';
+    const btn = $('#bookSubmit'); if (btn && !btn.disabled) btn.textContent = (editing ? 'Save changes' : 'Book') + (warn.length ? ' anyway' : '');
   }
 
   async function submitBook(evt) {
@@ -546,10 +544,10 @@
       company: f.company.value, location: f.location.value, contact: f.contact.value, booked_by: f.booked_by.value, status: f.status.value, notes: f.notes.value,
       venue_type: curVenue(), interviewer: f.interviewer.value
     });
-    err.textContent = '';
+    err.textContent = ''; let warns = [];
     try {
       if (VENUES.length && !b.venue_type) throw new Error('Pick where the interview is.');
-      checkBooking(e, b, S.bookings, editing && editing.id, editing);
+      warns = checkBooking(e, b, S.bookings, editing && editing.id, editing);
     } catch (x) { err.textContent = x.message; return; }
     btn.disabled = true; btn.textContent = 'Saving…'; sync('Saving…');
     try {
@@ -559,7 +557,8 @@
       $('#bookDlg').close();
       S.day = b.date;
       render();
-      toast(`${editing ? 'Saved' : 'Booked'}: ${b.guest_name} (${brandInfo(b.brand).short}), ${dayLabel(b.date)} ${span(b, e)}${b.interviewer ? ` with ${b.interviewer}` : ''}`);
+      const w = res && res.warnings && res.warnings.length ? res.warnings : warns;
+      toast(`${editing ? 'Saved' : 'Booked'}: ${b.guest_name} (${brandInfo(b.brand).short}), ${dayLabel(b.date)} ${span(b, e)}${b.interviewer ? ` with ${b.interviewer}` : ''}${w.length ? ` – ⚠ ${w.join(' ')}` : ''}`, w.length > 0);
       flash(b.time);
     } catch (x) {
       err.textContent = x.message; sync();
@@ -700,14 +699,14 @@
       if (go) {
         const [d, t] = go.dataset.goto.split('|'); S.day = d; render(); flash(t);
         const e = ev(), rs = mins(t), re = rs + (+e.slot_minutes || 30);
-        if (peak(near(S.bookings, e.id, d, rs, re, null), rs, re) < capacity(e)) openBook(d, t, null);
+        openBook(d, t, null);
       }
     });
     $('#csvBtn').addEventListener('click', downloadCsv);
     $('#printBtn').addEventListener('click', () => window.print());
     $('#bookForm').addEventListener('submit', submitBook);
     $('#bookForm').date.addEventListener('change', () => fillTimes($('#bookForm').time.value));
-    $('#bookForm').time.addEventListener('change', () => { movedFrom = ''; fillIv($('#bookForm').interviewer.value); });
+    $('#bookForm').time.addEventListener('change', () => { fillIv($('#bookForm').interviewer.value); });
     $('#bookForm').interviewer.addEventListener('change', slotNote);
     $('#bookForm').duration.addEventListener('change', () => fillTimes($('#bookForm').time.value));
     $('#venueRadios').addEventListener('change', () => fillTimes($('#bookForm').time.value));
