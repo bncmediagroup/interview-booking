@@ -27,11 +27,14 @@ window.BOOKING_CONFIG = {
     { name: "Client's booth", short: "Client's booth", interviewers: ["Mina"], askLocation: true }
   ],
 
+  // Brands with their own interviewers: they run that brand's interviews at any location (instead of the location's list above).
+  BRAND_INTERVIEWERS: { "Business Today": ["Kasun"] },
+
   // Minutes one interviewer needs between two interviews (to move, reset and brief). Times closer than this are greyed out.
   BUFFER_MINUTES: 15,
 
   // Each interviewer's colour on the calendar (anyone not listed gets a grey tag).
-  INTERVIEWERS: { Amal: "#0F7B6C", Mina: "#7A4AA0" },
+  INTERVIEWERS: { Amal: "#0F7B6C", Mina: "#7A4AA0", Kasun: "#B42318" },
 
   // Starting values for the "New event" form.
   DEFAULTS: { day_start: "10:00", day_end: "18:00", slot_minutes: 30, crews: 1 },

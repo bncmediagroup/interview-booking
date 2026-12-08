@@ -83,6 +83,10 @@
   /* where + who: each venue has its interviewers (config.js VENUES); the first one is the default */
   const venueBy = name => VENUES.find(v => v.name === name) || null;
   const ivsOf = name => ((venueBy(name) || {}).interviewers || []).filter(Boolean);
+  // a brand with its own interviewers (config BRAND_INTERVIEWERS, e.g. Business Today -> Kasun) uses them at any location
+  const BRAND_IVS = CFG.BRAND_INTERVIEWERS || {};
+  const brandIvs = brand => (BRAND_IVS[brand] || []).filter(Boolean);
+  const ivsFor = (venue, brand) => brandIvs(brand).length ? brandIvs(brand) : ivsOf(venue);
   function venueOf(b) {
     if (b.venue_type || !VENUES.length) return b.venue_type || '';
     // older rows have only a free-text location: "Entrepreneur stand" means the booth, anything else the client's booth
@@ -90,7 +94,7 @@
     const key = booth ? booth.name.split(/\s+/)[0].toLowerCase() : '';
     return booth && key && String(b.location || '').toLowerCase().includes(key) ? booth.name : (client || VENUES[0]).name;
   }
-  const interviewerOf = b => b.interviewer || ivsOf(venueOf(b))[0] || '';
+  const interviewerOf = b => b.interviewer || ivsFor(venueOf(b), b.brand)[0] || '';
   const ivColor = name => ((CFG.INTERVIEWERS || {})[name]) || '#5B6472';
   const ivTag = (iv, warn) => `<span class="ivp" style="--iv:${ivColor(iv)}">${warn ? '⚠ ' : ''}${esc(iv)}</span>`;
   const plainWhere = b => { const v = venueBy(venueOf(b)); return v ? (v.askLocation ? (b.location || `${v.short || v.name} – location not given`) : (v.short || v.name) + (b.location ? ` (${b.location})` : '')) : (b.location || ''); };
@@ -119,7 +123,7 @@
     const iv = b.interviewer, unchanged = prev && prev.date === b.date && prev.time === b.time && durOf(prev, ev) === d && interviewerOf(prev) === iv;
     const busy = iv && !unchanged ? ivBusy(ev.id, b.date, s, e, iv, ignoreId, all) : [];
     if (busy.length) {
-      const other = ivsOf(b.venue_type).filter(i => i !== iv && !ivBusy(ev.id, b.date, s, e, i, ignoreId, all).length);
+      const other = ivsFor(b.venue_type, b.brand).filter(i => i !== iv && !ivBusy(ev.id, b.date, s, e, i, ignoreId, all).length);
       throw new Error(`${iv} has ${busy.map(x => `${x.guest_name} (${x.company}) at ${span(x, ev)}`).join(' and ')}, and needs ${BUFFER} minutes between interviews. Pick another time${other.length ? ` or ${other.join(' or ')} as the interviewer` : ''}.`);
     }
   }
@@ -335,12 +339,12 @@
     Object.keys(counts).forEach(b => { if (!brands.includes(b)) brands.push(b); });
     $('#legend').innerHTML = brands.map(b => `<button type="button" data-brand="${esc(b)}" class="${S.brand === b ? 'on' : ''}" style="${brandStyle(b)}" aria-pressed="${S.brand === b}">
       <i></i>${esc(brandInfo(b).short)} <b>${counts[b] || 0}</b></button>`).join('') +
-      [...new Set(VENUES.flatMap(v => v.interviewers || []).concat(evBookings.filter(active).map(interviewerOf)).filter(Boolean))].map(i =>
+      [...new Set(VENUES.flatMap(v => v.interviewers || []).concat(brands.flatMap(brandIvs), evBookings.filter(active).map(interviewerOf)).filter(Boolean))].map(i =>
         `<button type="button" data-iv="${esc(i)}" class="ivkey ${S.iv === i ? 'on' : ''}" style="--c:${ivColor(i)}" aria-pressed="${S.iv === i}"><i></i>${esc(i)} <b>${evBookings.filter(b => active(b) && interviewerOf(b) === i).length}</b></button>`).join('');
     const bf = $('#brandFilter');
     bf.innerHTML = '<option value="">All brands</option>' + brands.map(b => `<option>${esc(b)}</option>`).join('');
     bf.value = S.brand;
-    const ivList = [...new Set(VENUES.flatMap(v => v.interviewers || []).concat(evBookings.map(interviewerOf)).filter(Boolean))];
+    const ivList = [...new Set(VENUES.flatMap(v => v.interviewers || []).concat(brands.flatMap(brandIvs), evBookings.map(interviewerOf)).filter(Boolean))];
     const ivCount = i => evBookings.filter(b => interviewerOf(b) === i).length;
     $('#ivFilter').innerHTML = '<option value="">Everyone</option>' + ivList.map(i => `<option value="${esc(i)}">${esc(i)} (${ivCount(i)})</option>`).join('');
     $('#ivFilter').value = S.iv;
@@ -458,12 +462,13 @@
   }
 
   const curVenue = () => ($('input[name="venue_type"]:checked', $('#bookForm')) || {}).value || '';
+  const curBrand = () => ($('input[name="brand"]:checked', $('#bookForm')) || {}).value || '';
   const curDur = () => +$('#bookForm').duration.value || 30;
   const isCurrent = (d, t) => !!editing && editing.date === d && editing.time === t && durOf(editing) === curDur();
   let movedFrom = '';   // the time the booker had, when it isn't free for the chosen location
 
   function fillTimes(want) {
-    const e = ev(), f = $('#bookForm'), d = f.date.value, cap = capacity(e), ivs = ivsOf(curVenue()), id = editing && editing.id, dur = curDur();
+    const e = ev(), f = $('#bookForm'), d = f.date.value, cap = capacity(e), ivs = ivsFor(curVenue(), curBrand()), id = editing && editing.id, dur = curDur();
     const html = [];
     for (let s = mins(e.day_start); s + dur <= mins(e.day_end); s += 5) {
       const t = hhmm(s), cur = isCurrent(d, t), left = cap - peak(near(S.bookings, e.id, d, s, s + dur, id), s, s + dur);
@@ -482,7 +487,7 @@
   // interviewer list for the chosen venue; anyone already booked in this slot is greyed out
   function fillIv(prefer) {
     const e = ev(), f = $('#bookForm'), venue = curVenue(), v = venueBy(venue), d = f.date.value, t = f.time.value, id = editing && editing.id, s = mins(t), dur = curDur();
-    const ivs = ivsOf(venue).slice();
+    const brand = curBrand(), own = brandIvs(brand).length > 0, ivs = ivsFor(venue, brand).slice();
     if (prefer && !ivs.includes(prefer) && editing && interviewerOf(editing) === prefer && venueOf(editing) === venue) ivs.push(prefer);
     const busy = i => !!t && ivBusy(e.id, d, s, s + dur, i, id).length > 0 && !(isCurrent(d, t) && interviewerOf(editing) === i);
     f.interviewer.innerHTML = ivs.length ? ivs.map(i => `<option value="${esc(i)}" ${busy(i) ? 'disabled' : ''}>${esc(i)}${busy(i) ? ' – busy then' : ''}</option>`).join('')
@@ -494,7 +499,7 @@
     const ask = !!(v && v.askLocation);
     $('#locLabel').textContent = ask ? `${venue} location` : `${venue || 'Location'} details (optional)`;
     f.location.placeholder = ask ? 'Hall, stand number, how to find it' : 'Only if there is something to add';
-    $('#venueHint').textContent = !ivs.length ? '' : ivs.length > 1 ? `${ivs[0]} runs the ${venue}; ${ivs.slice(1).join(' or ')} can also take it.`
+    $('#venueHint').textContent = !ivs.length ? '' : own ? `${brand} interviews are done by ${ivs.join(' or ')}.${ask ? ` Say where the booth is so ${ivs[0]} can find it.` : ''}` : ivs.length > 1 ? `${ivs[0]} runs the ${venue}; ${ivs.slice(1).join(' or ')} can also take it.`
       : `${venue} interviews are done by ${ivs[0]}.${ask ? ` Say where the booth is so ${ivs[0]} can find it.` : ''}`;
     slotNote();
   }
@@ -687,6 +692,7 @@
     $('#bookForm').interviewer.addEventListener('change', slotNote);
     $('#bookForm').duration.addEventListener('change', () => fillTimes($('#bookForm').time.value));
     $('#venueRadios').addEventListener('change', () => fillTimes($('#bookForm').time.value));
+    $('#brandRadios').addEventListener('change', () => fillTimes($('#bookForm').time.value));
     $('#eventForm').addEventListener('submit', submitEvent);
     $('#addBrandBtn').addEventListener('click', addBrand);
     $('#extraBrand').addEventListener('keydown', x => { if (x.key === 'Enter') { x.preventDefault(); addBrand(); } });
