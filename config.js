@@ -27,6 +27,9 @@ window.BOOKING_CONFIG = {
     { name: "Client's booth", short: "Client's booth", interviewers: ["Mina"], askLocation: true }
   ],
 
+  // Minutes one interviewer needs between two interviews (to move, reset and brief). Times closer than this are greyed out.
+  BUFFER_MINUTES: 15,
+
   // Each interviewer's colour on the calendar (anyone not listed gets a grey tag).
   INTERVIEWERS: { Amal: "#0F7B6C", Mina: "#7A4AA0" },
 

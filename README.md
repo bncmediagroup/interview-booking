@@ -1,6 +1,6 @@
 # Interview Bookings
 
-A shared booking calendar for trade-show interviews. Whoever books an interview (sales, PR, editorial) opens one link, picks the **brand**, the **day** and a **30-minute slot**, and fills in the guest. Everyone sees the same calendar. A slot is full when as many interviews are booked as the event has crews.
+A shared booking calendar for trade-show interviews. Whoever books an interview (sales, PR, editorial) opens one link, picks the **brand**, the **day** and the **exact start time** (5-minute steps) and length, and fills in the guest. Everyone sees the same calendar. No more interviews can run at once than the event has crews, and each interviewer gets a **15-minute buffer** between interviews.
 
 - **The page** is a static site in this repo, served by GitHub Pages. No build step and no dependencies.
 - **The data** lives in a Google Sheet you own, read and written by a small Apps Script (`apps-script/Code.gs`). It has an **Events** tab and a **Bookings** tab, and you can sort, filter and export them like any sheet.
@@ -9,10 +9,10 @@ A shared booking calendar for trade-show interviews. Whoever books an interview 
 ## What it does
 
 - **Events:** each event has its days, daily hours, 30-minute slots, a number of interviews that can run at once, and the brands booking at it.
-- **Day view:** one row per slot, showing every booking in it, free places as **+ Book** buttons, and a booked count such as `1/2`.
+- **Day view:** one row per 30 minutes. Each booking shows its exact time (e.g. `09:50–10:20`) in the row it starts in, with a `↳ … until` line in any later row it runs into, free places as **+ Book** buttons, and a booked count such as `1/2`.
 - **All-days view:** the whole event at a glance. Click any cell to open that day and slot.
-- **Booking form:** brand, guest name, job title, company, where the interview is, the interviewer, location details, PR contact, who booked it, status (Confirmed or Tentative), and notes. Times that are already full can't be picked.
-- **Location and interviewer:** the booker picks a location from `VENUES` in `config.js`, and the interviewer follows from it (at GITEX: the Entrepreneur booth is Amal's, and Mina can take it too; at the client's booth it's Mina, and the booker says where the booth is). One interviewer can't be in two interviews in the same slot, so those times are greyed out; older double bookings are flagged with a ⚠.
+- **Booking form:** brand, guest name, job title, company, where the interview is, the interviewer, location details, PR contact, who booked it, status (Confirmed or Tentative), and notes. Starts go in 5-minute steps and lengths from 15 to 90 minutes (default: the event's slot length). Times that are already full, or where every interviewer for that location is inside their buffer, can't be picked.
+- **Location and interviewer:** the booker picks a location from `VENUES` in `config.js`, and the interviewer follows from it (at GITEX: the Entrepreneur booth is Amal's, and Mina can take it too; at the client's booth it's Mina, and the booker says where the booth is). Each interviewer needs `BUFFER_MINUTES` (15) between the end of one interview and the start of the next, so times too close to one of theirs are greyed out; the Sheet script enforces the same buffer. Amal and Mina can still run interviews at the same time. Older bookings that break the buffer are flagged with a ⚠.
 - **No double-booking:** the Sheet script re-checks capacity under a lock on every write. If two people grab the last place at the same moment, the second one is told the slot is full.
 - **Cancelling** frees the slot but keeps the row in the sheet, marked `Cancelled` with who cancelled it and when.
 - **Find tools:** filter by brand or interviewer, and search across guests, companies, locations and bookers.

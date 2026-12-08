@@ -15,8 +15,9 @@ var EVENT_COLS = ['id', 'name', 'venue', 'start_date', 'end_date', 'day_start', 
                   'slot_minutes', 'crews', 'brands', 'notes', 'created_at', 'updated_at'];
 var BOOKING_COLS = ['id', 'event_id', 'date', 'time', 'brand', 'guest_name', 'guest_title', 'company',
                     'location', 'contact', 'booked_by', 'status', 'notes', 'created_at', 'updated_at',
-                    'venue_type', 'interviewer'];
+                    'venue_type', 'interviewer', 'duration'];
 var STATUSES = ['Confirmed', 'Tentative', 'Done', 'Cancelled'];
+var BUFFER_MIN = 15;   // minutes one interviewer needs between two interviews (keep in step with BUFFER_MINUTES in config.js)
 
 // Leave empty when the script is attached to the sheet (Extensions > Apps Script).
 // For a standalone script (script.google.com > New project), put the sheet's ID here:
@@ -168,25 +169,37 @@ function slots_(ev) {
   return out;
 }
 
+function dur_(b, ev) { return Math.max(5, Number(b.duration) || Number(ev.slot_minutes) || 30); }
+
+// exact times: a booking starts at `time` (any minute) and runs `duration` minutes. At most `crews` interviews at once,
+// and one interviewer's interviews at least BUFFER_MIN minutes apart (an unchanged booking is left alone).
 function checkSlot_(ev, b, ignoreId, cur) {
   if (days_(ev).indexOf(b.date) < 0) throw new Error(b.date + ' is not a day of ' + ev.name + '.');
-  if (slots_(ev).indexOf(b.time) < 0) throw new Error(b.time + ' is not a slot of ' + ev.name + '.');
-  if (b.status === 'Cancelled') return;
-  var taken = read_('Bookings', BOOKING_COLS).filter(function (x) {
-    return x.event_id === ev.id && x.date === b.date && x.time === b.time && x.status !== 'Cancelled' && x.id !== ignoreId;
-  });
-  var cap = Math.max(1, Number(ev.crews) || 1);
-  if (taken.length >= cap) {
-    throw new Error('That slot is already full (' + taken.length + ' of ' + cap + ' booked: ' +
-      taken.map(function (x) { return x.brand + ' - ' + x.guest_name; }).join(', ') + '). Pick another time.');
+  var s = mins_(b.time);
+  if (isNaN(s)) throw new Error('Pick a start time.');
+  var d = dur_(b, ev), e = s + d;
+  if (s < mins_(ev.day_start) || e > mins_(ev.day_end)) {
+    throw new Error('Interviews run ' + ev.day_start + '-' + ev.day_end + ': a ' + d + '-minute interview at ' + b.time + ' would end at ' + hhmm_(e) + '. Pick an earlier time or a shorter length.');
   }
-  // one interviewer can't be in two interviews at once (an unchanged old booking is left alone)
-  var unchanged = cur && cur.date === b.date && cur.time === b.time && cur.interviewer === b.interviewer;
+  if (b.status === 'Cancelled') return;
+  var xs = function (x) { return mins_(x.time); }, xe = function (x) { return mins_(x.time) + dur_(x, ev); };
+  var day = read_('Bookings', BOOKING_COLS).filter(function (x) {
+    return x.event_id === ev.id && x.date === b.date && x.status !== 'Cancelled' && x.id !== ignoreId && !isNaN(xs(x));
+  });
+  var over = day.filter(function (x) { return xs(x) < e && s < xe(x); });
+  var cap = Math.max(1, Number(ev.crews) || 1), peak = 0;
+  [s].concat(over.map(xs).filter(function (t) { return t > s && t < e; })).forEach(function (t) {
+    peak = Math.max(peak, over.filter(function (x) { return xs(x) <= t && t < xe(x); }).length);
+  });
+  if (peak >= cap) {
+    throw new Error(cap + ' interviews are already running then (' + over.map(function (x) { return x.time + ' ' + x.guest_name; }).join(', ') + '). Pick another time.');
+  }
+  var unchanged = cur && cur.date === b.date && cur.time === b.time && dur_(cur, ev) === d && cur.interviewer === b.interviewer;
   if (b.interviewer && !unchanged) {
-    var busy = taken.filter(function (x) { return x.interviewer === b.interviewer; });
+    var busy = day.filter(function (x) { return x.interviewer === b.interviewer && xs(x) < e + BUFFER_MIN && s < xe(x) + BUFFER_MIN; });
     if (busy.length) {
-      throw new Error(b.interviewer + ' already has an interview at ' + b.time + ' (' +
-        busy.map(function (x) { return x.guest_name + ', ' + x.company; }).join('; ') + '). Pick another time or interviewer.');
+      throw new Error(b.interviewer + ' has ' + busy.map(function (x) { return x.guest_name + ' (' + x.company + ') at ' + x.time + '-' + hhmm_(xe(x)); }).join(' and ') +
+        ', and needs ' + BUFFER_MIN + ' minutes between interviews. Pick another time or interviewer.');
     }
   }
 }
@@ -210,6 +223,7 @@ function eventById_(id) {
 function bookingFields_(src) {
   var status = clean_(src.status, 20) || 'Confirmed';
   if (STATUSES.indexOf(status) < 0) status = 'Confirmed';
+  var dur = Math.round(Number(src.duration) || 0);
   return {
     event_id: need_(clean_(src.event_id, 40), 'Event'),
     date: need_(clean_(src.date, 10), 'Day'),
@@ -224,7 +238,8 @@ function bookingFields_(src) {
     status: status,
     notes: clean_(src.notes, 1000),
     venue_type: clean_(src.venue_type, 60),
-    interviewer: clean_(src.interviewer, 60)
+    interviewer: clean_(src.interviewer, 60),
+    duration: dur > 0 ? String(Math.min(240, Math.max(5, dur))) : ''
   };
 }
 

@@ -66,7 +66,18 @@
 
   /* ------------------------------------------------------------ booking rules (shared by demo mode and the form) */
   const active = b => b.status !== 'Cancelled';
-  const inSlot = (evId, date, time, ignoreId) => S.bookings.filter(b => b.event_id === evId && b.date === date && b.time === time && active(b) && b.id !== ignoreId);
+  // exact times: a booking starts at its `time` (any 5-minute mark) and runs `duration` minutes (default: the event's slot length)
+  const BUFFER = CFG.BUFFER_MINUTES === undefined || CFG.BUFFER_MINUTES === '' ? 15 : Math.max(0, +CFG.BUFFER_MINUTES || 0);
+  const DURS = [15, 20, 30, 45, 60, 90];
+  const evOf = id => (S.events || []).find(e => e.id === id) || {};
+  const durOf = (b, e) => Math.max(5, +b.duration || +(e || evOf(b.event_id)).slot_minutes || 30);
+  const sMin = b => mins(b.time), eMin = (b, e) => sMin(b) + durOf(b, e);
+  const endOf = (b, e) => hhmm(eMin(b, e));
+  const span = (b, e) => `${b.time}–${endOf(b, e)}`;
+  // active bookings of one event day overlapping [s, e), widened by `buf` minutes either side
+  const near = (list, evId, date, s, e, ignoreId, buf = 0) => list.filter(x => x.event_id === evId && x.date === date && active(x) && x.id !== ignoreId && sMin(x) < e + buf && s < eMin(x) + buf);
+  // the most of them running at the same moment inside [s, e)
+  const peak = (list, s, e) => [s, ...list.map(sMin).filter(t => t > s && t < e)].reduce((m, t) => Math.max(m, list.filter(x => sMin(x) <= t && t < eMin(x)).length), 0);
   const clean = (v, max = 200) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
 
   /* where + who: each venue has its interviewers (config.js VENUES); the first one is the default */
@@ -83,9 +94,9 @@
   const ivColor = name => ((CFG.INTERVIEWERS || {})[name]) || '#5B6472';
   const ivTag = (iv, warn) => `<span class="ivp" style="--iv:${ivColor(iv)}">${warn ? '⚠ ' : ''}${esc(iv)}</span>`;
   const plainWhere = b => { const v = venueBy(venueOf(b)); return v ? (v.askLocation ? (b.location || `${v.short || v.name} – location not given`) : (v.short || v.name) + (b.location ? ` (${b.location})` : '')) : (b.location || ''); };
-  const sameSlot = (a, b) => a.event_id === b.event_id && a.date === b.date && a.time === b.time;
-  const ivBusy = (evId, date, time, iv, ignoreId) => iv ? inSlot(evId, date, time, ignoreId).filter(x => interviewerOf(x) === iv) : [];
-  const clashes = b => active(b) && interviewerOf(b) ? S.bookings.filter(x => x.id !== b.id && active(x) && sameSlot(x, b) && interviewerOf(x) === interviewerOf(b)) : [];
+  // an interviewer's other interviews that overlap [s, e) or sit closer than BUFFER minutes to it
+  const ivBusy = (evId, date, s, e, iv, ignoreId, list = S.bookings) => iv ? near(list, evId, date, s, e, ignoreId, BUFFER).filter(x => interviewerOf(x) === iv) : [];
+  const clashes = b => active(b) && interviewerOf(b) ? ivBusy(b.event_id, b.date, sMin(b), eMin(b), interviewerOf(b), b.id) : [];
   function venueText(b) {
     const v = venueBy(venueOf(b));
     if (!v) return esc(b.location);
@@ -97,17 +108,19 @@
     const need = (v, label) => { if (!v) throw new Error(`${label} is required.`); };
     need(b.brand, 'Brand'); need(b.guest_name, 'Guest name'); need(b.company, 'Company'); need(b.booked_by, 'Booked by');
     if (!eventDays(ev).includes(b.date)) throw new Error(`${b.date} is not a day of ${ev.name}.`);
-    if (!eventSlots(ev).includes(b.time)) throw new Error(`${b.time} is not a slot of ${ev.name}.`);
+    if (!/^\d{1,2}:\d{2}$/.test(b.time || '')) throw new Error('Pick a start time.');
+    const s = mins(b.time), d = durOf(b, ev), e = s + d;
+    if (s < mins(ev.day_start) || e > mins(ev.day_end)) throw new Error(`Interviews run ${ev.day_start}–${ev.day_end}: a ${d}-minute interview at ${b.time} would end at ${hhmm(e)}. Pick an earlier time or a shorter length.`);
     if (b.status === 'Cancelled') return;
-    const taken = all.filter(x => x.event_id === ev.id && x.date === b.date && x.time === b.time && active(x) && x.id !== ignoreId);
-    if (taken.length >= capacity(ev)) {
-      throw new Error(`That slot is already full (${taken.length} of ${capacity(ev)} booked: ${taken.map(x => `${x.brand} - ${x.guest_name}`).join(', ')}). Pick another time.`);
+    const over = near(all, ev.id, b.date, s, e, ignoreId);
+    if (peak(over, s, e) >= capacity(ev)) {
+      throw new Error(`${capacity(ev)} interview${capacity(ev) > 1 ? 's are' : ' is'} already running then (${over.map(x => `${span(x, ev)} ${x.guest_name}`).join(', ')}). Pick another time.`);
     }
-    const iv = b.interviewer, unchanged = prev && prev.date === b.date && prev.time === b.time && interviewerOf(prev) === iv;
-    const busy = iv && !unchanged ? taken.filter(x => interviewerOf(x) === iv) : [];
+    const iv = b.interviewer, unchanged = prev && prev.date === b.date && prev.time === b.time && durOf(prev, ev) === d && interviewerOf(prev) === iv;
+    const busy = iv && !unchanged ? ivBusy(ev.id, b.date, s, e, iv, ignoreId, all) : [];
     if (busy.length) {
-      const other = ivsOf(b.venue_type).filter(i => i !== iv && !taken.some(x => interviewerOf(x) === i));
-      throw new Error(`${iv} already has an interview at ${b.time} (${busy.map(x => `${x.guest_name}, ${x.company}`).join('; ')}). Pick another time${other.length ? ` or ${other.join(' or ')} as the interviewer` : ''}.`);
+      const other = ivsOf(b.venue_type).filter(i => i !== iv && !ivBusy(ev.id, b.date, s, e, i, ignoreId, all).length);
+      throw new Error(`${iv} has ${busy.map(x => `${x.guest_name} (${x.company}) at ${span(x, ev)}`).join(' and ')}, and needs ${BUFFER} minutes between interviews. Pick another time${other.length ? ` or ${other.join(' or ')} as the interviewer` : ''}.`);
     }
   }
 
@@ -206,6 +219,7 @@
   function fields(src) {
     return {
       event_id: clean(src.event_id, 40), date: clean(src.date, 10), time: clean(src.time, 5), brand: clean(src.brand, 80),
+      duration: +src.duration > 0 ? String(Math.min(240, Math.max(5, Math.round(+src.duration)))) : '',
       guest_name: clean(src.guest_name, 120), guest_title: clean(src.guest_title, 160), company: clean(src.company, 160),
       location: clean(src.location, 160), contact: clean(src.contact, 200), booked_by: clean(src.booked_by, 80),
       venue_type: clean(src.venue_type, 60), interviewer: clean(src.interviewer, 60),
@@ -359,27 +373,33 @@
     const iv = interviewerOf(b), clash = clashes(b);
     const cls = ['chip', b.status === 'Tentative' ? 'tentative' : '', b.status === 'Done' ? 'done' : '', clash.length ? 'clash' : '', (S.brand || S.iv || S.q) && !m ? 'dim' : '', S.q && m ? 'hit' : ''].join(' ');
     const sub = [esc(b.company), esc(b.guest_title)].filter(Boolean).join(' · ');
-    const tip = `${b.brand} – ${b.guest_name}${b.status === 'Tentative' ? ' (tentative)' : b.status === 'Done' ? ' (done)' : ''}${iv ? ` · interviewer: ${iv}` : ''}${plainWhere(b) ? ` · ${plainWhere(b)}` : ''}` +
-      (clash.length ? ` · ${iv} is also booked for ${clash.map(x => x.guest_name).join(', ')} in this slot` : '');
+    const tip = `${span(b)} ${b.brand} – ${b.guest_name}${b.status === 'Tentative' ? ' (tentative)' : b.status === 'Done' ? ' (done)' : ''}${iv ? ` · interviewer: ${iv}` : ''}${plainWhere(b) ? ` · ${plainWhere(b)}` : ''}` +
+      (clash.length ? ` · ${iv} also has ${clash.map(x => `${x.guest_name} at ${span(x)}`).join(', ')} (less than ${BUFFER} minutes apart)` : '');
     return `<button type="button" class="${cls}" style="${brandStyle(b.brand)}" data-view="${esc(b.id)}" title="${esc(tip)}">
-      <span class="who"><span class="tag">${esc(info.short)}</span>${b.status === 'Done' ? '<span class="tick" aria-label="Done">✓</span>' : ''}${esc(b.guest_name)}</span>
+      <span class="who"><span class="tm">${esc(span(b))}</span><span class="tag">${esc(info.short)}</span>${b.status === 'Done' ? '<span class="tick" aria-label="Done">✓</span>' : ''}${esc(b.guest_name)}</span>
       <span class="sub">${sub || '&nbsp;'}</span>
       ${iv || venueText(b) ? `<span class="where">${iv ? ivTag(iv, clash.length) : ''}<span class="loc">📍 ${venueText(b) || '–'}</span></span>` : ''}</button>`;
   }
 
   function renderDay(e, d, slots, cap) {
-    const day = S.bookings.filter(b => b.event_id === e.id && b.date === d && active(b));
+    const day = S.bookings.filter(b => b.event_id === e.id && b.date === d && active(b)).sort((a, b) => sMin(a) - sMin(b) || (a.created_at || '').localeCompare(b.created_at || ''));
+    const step = +e.slot_minutes || 30, inHours = b => sMin(b) >= mins(e.day_start) && eMin(b, e) <= mins(e.day_end);
     const rows = slots.map(t => {
-      const bs = day.filter(b => b.time === t).sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
-      const free = Math.max(0, cap - bs.length), lanes = Math.max(cap, bs.length);
-      const cells = bs.map(chip).concat(Array.from({ length: free }, () =>
-        `<button type="button" class="free" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} at ${t}">+ Book</button>`)).join('');
+      const rs = mins(t), re = rs + step;
+      const bs = day.filter(b => inHours(b) && sMin(b) >= rs && sMin(b) < re);
+      const cont = day.filter(b => inHours(b) && sMin(b) < rs && eMin(b, e) > rs);
+      const running = peak(near(day, e.id, d, rs, re, null), rs, re), free = Math.max(0, cap - running);
+      const cells = cont.map(b => `<button type="button" class="chip cont" style="${brandStyle(b.brand)}" data-view="${esc(b.id)}" title="${esc(`${span(b, e)} ${b.guest_name} – still running`)}">
+          <span class="who">↳ ${esc(b.guest_name)} until ${esc(endOf(b, e))}${interviewerOf(b) ? ` · ${esc(interviewerOf(b))}` : ''}</span></button>`)
+        .concat(bs.map(chip)).concat(Array.from({ length: free }, () =>
+        `<button type="button" class="free" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} from ${t}">+ Book</button>`)).join('');
+      const lanes = Math.max(cap, cont.length + bs.length + free);
       return `<div class="slot ${free ? '' : 'full'} ${t.endsWith(':00') ? 'hour' : ''}" id="slot-${t.replace(':', '')}">
         <div class="time">${t}<small>to ${slotEnd(e, t)}</small></div>
         <div class="lanes" style="--lanes:${Math.min(lanes, 4)}">${cells}</div>
-        <div class="cap" title="${bs.length} of ${cap} booked">${bs.length}/${cap}</div></div>`;
+        <div class="cap" title="${running} of ${cap} running">${running}/${cap}</div></div>`;
     }).join('');
-    const orphans = day.filter(b => !slots.includes(b.time));
+    const orphans = day.filter(b => !inHours(b));
     return `<h3 class="print-day">${esc(e.name)} – ${esc(dayLabel(d))}</h3>${rows}` + (orphans.length ? `<div class="orphans"><h4>Booked outside this day's slots (the event hours changed) – open each one and move it</h4>
       <div class="lanes">${orphans.map(chip).join('')}</div></div>` : '');
   }
@@ -387,13 +407,15 @@
   function renderOverview(e, days, slots, cap) {
     const all = S.bookings.filter(b => b.event_id === e.id && active(b));
     const head = `<tr><th class="t">Time</th>${days.map(d => `<th>${d === todayISO() ? '<em class="today">Today</em> ' : ''}${esc(dayLabel(d))}</th>`).join('')}</tr>`;
+    const step = +e.slot_minutes || 30;
     const body = slots.map(t => `<tr><td class="t">${t}</td>${days.map(d => {
-      const bs = all.filter(b => b.date === d && b.time === t), free = cap - bs.length;
+      const rs = mins(t), re = rs + step, bs = all.filter(b => b.date === d && sMin(b) >= rs && sMin(b) < re);
+      const free = cap - peak(near(all, e.id, d, rs, re, null), rs, re);
       const dots = bs.map(b => { const iv = interviewerOf(b);
-        return `<span class="dot ${iv ? 'ivd' : ''} ${clashes(b).length ? 'clash' : ''} ${b.status === 'Tentative' ? 'tentative' : ''} ${b.status === 'Done' ? 'done' : ''}" style="${brandStyle(b.brand)}${iv ? `;--iv:${ivColor(iv)}` : ''}" title="${esc(`${b.brand} – ${b.guest_name}, ${b.company}${iv ? ` · ${iv}` : ''}${plainWhere(b) ? ` · ${plainWhere(b)}` : ''}`)}">${esc(iv ? iv.slice(0, 1) : brandInfo(b.brand).short.slice(0, 3))}</span>`; }).join('');
+        return `<span class="dot ${iv ? 'ivd' : ''} ${clashes(b).length ? 'clash' : ''} ${b.status === 'Tentative' ? 'tentative' : ''} ${b.status === 'Done' ? 'done' : ''}" style="${brandStyle(b.brand)}${iv ? `;--iv:${ivColor(iv)}` : ''}" title="${esc(`${span(b, e)} ${b.brand} – ${b.guest_name}, ${b.company}${iv ? ` · ${iv}` : ''}${plainWhere(b) ? ` · ${plainWhere(b)}` : ''}`)}">${esc(iv ? iv.slice(0, 1) : brandInfo(b.brand).short.slice(0, 3))}</span>`; }).join('');
       return `<td><button type="button" class="ov-cell ${free <= 0 ? 'full' : ''}" data-goto="${d}|${t}" aria-label="${esc(dayLabel(d))} ${t}: ${bs.length} of ${cap} booked">${dots}<span class="freeN">${free <= 0 ? 'Full' : (bs.length ? `${free} free` : '')}</span></button></td>`;
     }).join('')}</tr>`).join('');
-    const orphans = all.filter(b => !days.includes(b.date) || !slots.includes(b.time));
+    const orphans = all.filter(b => !days.includes(b.date) || sMin(b) < mins(e.day_start) || eMin(b, e) > mins(e.day_end));
     return `<table class="overview">${head}${body}</table>` + (orphans.length ? `<div class="orphans"><h4>Booked outside the event's days or hours (the event was edited) – open each one and move it</h4>
       <div class="lanes">${orphans.map(chip).join('')}</div></div>` : '');
   }
@@ -412,6 +434,9 @@
     f.date.innerHTML = eventDays(e).map(d => `<option value="${d}">${esc(dayLabel(d))}</option>`).join('');
     f.date.value = date;
     if (existing && !eventDays(e).includes(existing.date)) f.date.value = eventDays(e)[0];
+    const dur0 = existing ? durOf(existing, e) : (+e.slot_minutes || 30), durs = DURS.includes(dur0) ? DURS : DURS.concat(dur0).sort((a, b) => a - b);
+    f.duration.innerHTML = durs.map(m => `<option value="${m}">${m} min</option>`).join(''); f.duration.value = String(dur0);
+    $('#timeHint').textContent = BUFFER ? `5-minute steps. Each interviewer gets ${BUFFER} minutes between interviews, so times too close to another one are greyed out.` : '5-minute steps.';
     fillTimes(time);
     const brands = eventBrands(e);
     if (existing && !brands.includes(existing.brand)) brands.push(existing.brand);
@@ -433,20 +458,22 @@
   }
 
   const curVenue = () => ($('input[name="venue_type"]:checked', $('#bookForm')) || {}).value || '';
-  const isCurrent = (d, t) => !!editing && editing.date === d && editing.time === t;
+  const curDur = () => +$('#bookForm').duration.value || 30;
+  const isCurrent = (d, t) => !!editing && editing.date === d && editing.time === t && durOf(editing) === curDur();
   let movedFrom = '';   // the time the booker had, when it isn't free for the chosen location
 
   function fillTimes(want) {
-    const e = ev(), f = $('#bookForm'), d = f.date.value, cap = capacity(e), ivs = ivsOf(curVenue()), id = editing && editing.id;
-    f.time.innerHTML = eventSlots(e).map(t => {
-      const n = inSlot(e.id, d, t, id).length, left = cap - n;
-      const freeIv = ivs.filter(i => !ivBusy(e.id, d, t, i, id).length || (isCurrent(d, t) && interviewerOf(editing) === i));
+    const e = ev(), f = $('#bookForm'), d = f.date.value, cap = capacity(e), ivs = ivsOf(curVenue()), id = editing && editing.id, dur = curDur();
+    const html = [];
+    for (let s = mins(e.day_start); s + dur <= mins(e.day_end); s += 5) {
+      const t = hhmm(s), cur = isCurrent(d, t), left = cap - peak(near(S.bookings, e.id, d, s, s + dur, id), s, s + dur);
+      const freeIv = ivs.filter(i => !ivBusy(e.id, d, s, s + dur, i, id).length || (cur && interviewerOf(editing) === i));
       const blocked = left <= 0 ? 'full' : ivs.length && !freeIv.length ? `${ivs.join(' & ')} busy` : '';
-      const note = blocked ? (isCurrent(d, t) ? 'current' : blocked) : cap > 1 ? `${left} of ${cap} free` : '';
-      return `<option value="${t}" ${blocked && !isCurrent(d, t) ? 'disabled' : ''}>${t}–${slotEnd(e, t)}${note ? `  (${note})` : ''}</option>`;
-    }).join('');
+      html.push(`<option value="${t}" ${blocked && !cur ? 'disabled' : ''}>${t}–${hhmm(s + dur)}${blocked ? `  (${cur ? 'current' : blocked})` : ''}</option>`);
+    }
+    f.time.innerHTML = html.join('');
     const opts = $$('option', f.time);
-    const ok = opts.find(o => o.value === want && !o.disabled) || opts.find(o => !o.disabled);
+    const ok = opts.find(o => o.value === want && !o.disabled) || opts.find(o => !o.disabled && o.value >= (want || '')) || opts.find(o => !o.disabled);
     if (ok) f.time.value = ok.value; else f.time.value = want || '';
     movedFrom = want && ok && ok.value !== want ? want : '';
     fillIv(f.interviewer.value);
@@ -454,11 +481,11 @@
 
   // interviewer list for the chosen venue; anyone already booked in this slot is greyed out
   function fillIv(prefer) {
-    const e = ev(), f = $('#bookForm'), venue = curVenue(), v = venueBy(venue), d = f.date.value, t = f.time.value, id = editing && editing.id;
+    const e = ev(), f = $('#bookForm'), venue = curVenue(), v = venueBy(venue), d = f.date.value, t = f.time.value, id = editing && editing.id, s = mins(t), dur = curDur();
     const ivs = ivsOf(venue).slice();
     if (prefer && !ivs.includes(prefer) && editing && interviewerOf(editing) === prefer && venueOf(editing) === venue) ivs.push(prefer);
-    const busy = i => ivBusy(e.id, d, t, i, id).length > 0 && !(isCurrent(d, t) && interviewerOf(editing) === i);
-    f.interviewer.innerHTML = ivs.length ? ivs.map(i => `<option value="${esc(i)}" ${busy(i) ? 'disabled' : ''}>${esc(i)}${busy(i) ? ' – busy at this time' : ''}</option>`).join('')
+    const busy = i => !!t && ivBusy(e.id, d, s, s + dur, i, id).length > 0 && !(isCurrent(d, t) && interviewerOf(editing) === i);
+    f.interviewer.innerHTML = ivs.length ? ivs.map(i => `<option value="${esc(i)}" ${busy(i) ? 'disabled' : ''}>${esc(i)}${busy(i) ? ' – busy then' : ''}</option>`).join('')
       : '<option value="">–</option>';
     const opts = $$('option', f.interviewer);
     const ok = opts.find(o => o.value === prefer && !o.disabled) || opts.find(o => !o.disabled) || opts[0];
@@ -473,16 +500,17 @@
   }
 
   function slotNote() {
-    const e = ev(), f = $('#bookForm'), d = f.date.value, t = f.time.value, others = inSlot(e.id, d, t, editing && editing.id);
-    const iv = f.interviewer.value, ivClash = iv && !(isCurrent(d, t) && interviewerOf(editing) === iv) ? others.filter(x => interviewerOf(x) === iv) : [];
+    const e = ev(), f = $('#bookForm'), d = f.date.value, t = f.time.value, s = mins(t), dur = curDur(), id = editing && editing.id;
+    const others = t ? near(S.bookings, e.id, d, s, s + dur, id) : [];
+    const iv = f.interviewer.value, ivClash = t && iv && !(isCurrent(d, t) && interviewerOf(editing) === iv) ? ivBusy(e.id, d, s, s + dur, iv, id) : [];
     const none = !$$('option', f.time).some(o => !o.disabled);
     const el = $('#slotNote');
-    el.classList.toggle('warn', none || others.length >= capacity(e) || ivClash.length > 0);
+    el.classList.toggle('warn', none || peak(others, s, s + dur) >= capacity(e) || ivClash.length > 0);
     if (movedFrom && !none) el.classList.add('warn');
-    el.textContent = none ? 'No free slot on this day for this location – pick another day or location.'
-      : movedFrom ? `${movedFrom} isn't free for this location, so the time moved to ${t}. Pick another time if that doesn't suit.`
-      : ivClash.length ? `${iv} is already booked at ${t}: ${ivClash.map(x => `${x.guest_name} (${x.company})`).join(', ')}.`
-      : others.length ? `Also in this slot: ${others.map(x => `${x.brand} – ${x.guest_name}${interviewerOf(x) ? ` (${interviewerOf(x)})` : ''}`).join(', ')}` : '';
+    el.textContent = none ? 'No free time on this day for this location and length – pick another day, location or a shorter length.'
+      : movedFrom ? `${movedFrom} isn't free for this location, so the start moved to ${t}. Pick another time if that doesn't suit.`
+      : ivClash.length ? `${iv} has ${ivClash.map(x => `${x.guest_name} (${x.company}) at ${span(x)}`).join(' and ')} – less than ${BUFFER} minutes apart.`
+      : others.length ? `Also running then: ${others.map(x => `${span(x)} ${x.guest_name}${interviewerOf(x) ? ` (${interviewerOf(x)})` : ''}`).join(', ')}` : '';
   }
 
   async function submitBook(evt) {
@@ -490,7 +518,7 @@
     const f = $('#bookForm'), e = ev(), btn = $('#bookSubmit'), err = $('#bookError');
     const brand = ($('input[name="brand"]:checked', f) || {}).value || '';
     const b = fields({
-      event_id: e.id, date: f.date.value, time: f.time.value, brand, guest_name: f.guest_name.value, guest_title: f.guest_title.value,
+      event_id: e.id, date: f.date.value, time: f.time.value, duration: f.duration.value, brand, guest_name: f.guest_name.value, guest_title: f.guest_title.value,
       company: f.company.value, location: f.location.value, contact: f.contact.value, booked_by: f.booked_by.value, status: f.status.value, notes: f.notes.value,
       venue_type: curVenue(), interviewer: f.interviewer.value
     });
@@ -507,7 +535,7 @@
       $('#bookDlg').close();
       S.day = b.date;
       render();
-      toast(`${editing ? 'Saved' : 'Booked'}: ${b.guest_name} (${brandInfo(b.brand).short}), ${dayLabel(b.date)} ${b.time}${b.interviewer ? ` with ${b.interviewer}` : ''}`);
+      toast(`${editing ? 'Saved' : 'Booked'}: ${b.guest_name} (${brandInfo(b.brand).short}), ${dayLabel(b.date)} ${span(b, e)}${b.interviewer ? ` with ${b.interviewer}` : ''}`);
       flash(b.time);
     } catch (x) {
       err.textContent = x.message; sync();
@@ -518,7 +546,8 @@
   }
 
   function flash(t) {
-    const row = document.getElementById(`slot-${t.replace(':', '')}`);
+    const e = ev(), step = +(e || {}).slot_minutes || 30, s0 = e ? mins(e.day_start) : 0;
+    const row = document.getElementById(`slot-${hhmm(s0 + Math.max(0, Math.floor((mins(t) - s0) / step)) * step).replace(':', '')}`);
     if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 
@@ -532,11 +561,11 @@
     $('#viewTitle').textContent = b.guest_name;
     const rows = [
       ['Brand', `<span class="pill" style="${brandStyle(b.brand)}">${esc(b.brand)}</span>`],
-      ['When', `${esc(dayLabel(b.date))}, ${esc(b.time)}–${esc(slotEnd(e, b.time))}`],
+      ['When', `${esc(dayLabel(b.date))}, ${esc(span(b, e))} <span class="meta">(${durOf(b, e)} min)</span>`],
       ['Guest', esc(b.guest_name) + (b.guest_title ? `, ${esc(b.guest_title)}` : '')],
       ['Company', esc(b.company)],
       ['Where', venueBy(venueOf(b)) ? `${esc(venueOf(b))}${b.location ? ` – ${esc(b.location)}` : venueBy(venueOf(b)).askLocation ? ' – <span class="nolo">location not given</span>' : ''}` : esc(b.location) || '–'],
-      ['Interviewer', interviewerOf(b) ? esc(interviewerOf(b)) + (clashes(b).length ? ` <span class="nolo">⚠ also booked for ${esc(clashes(b).map(x => x.guest_name).join(', '))} in this slot</span>` : '') : '–'],
+      ['Interviewer', interviewerOf(b) ? esc(interviewerOf(b)) + (clashes(b).length ? ` <span class="nolo">⚠ also has ${esc(clashes(b).map(x => `${x.guest_name} at ${span(x, e)}`).join(', '))} – less than ${BUFFER} minutes apart</span>` : '') : '–'],
       ['PR / contact', esc(b.contact) || '–'],
       ['Status', `<span class="status-${esc(b.status)}">${esc(b.status)}</span>`],
       ['Booked by', esc(b.booked_by) + (b.created_at ? ` <span class="meta">· ${esc(b.created_at.slice(0, 16).replace('T', ' '))}</span>` : '')],
@@ -595,7 +624,7 @@
     try { validateEvent(Object.assign({}, e, { brands: e.brands.join(', ') })); } catch (x) { err.textContent = x.message; return; }
     if (eventEditing) {
       const stranded = S.bookings.filter(b => b.event_id === e.id && active(b) &&
-        (!eventDays(e).includes(b.date) || !eventSlots(Object.assign({}, e)).includes(b.time) || !e.brands.includes(b.brand)));
+        (!eventDays(e).includes(b.date) || sMin(b) < mins(e.day_start) || eMin(b, e) > mins(e.day_end) || !e.brands.includes(b.brand)));
       if (stranded.length && !confirm(`${stranded.length} booking(s) fall outside the new days, hours or brands. They are kept and listed under the calendar so you can move them. Save anyway?`)) return;
     }
     btn.disabled = true; sync('Saving…');
@@ -611,8 +640,8 @@
   /* ------------------------------------------------------------ CSV */
   function downloadCsv() {
     const e = ev(); if (!e) return;
-    const rows = S.bookings.filter(b => b.event_id === e.id && active(b)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-    const cols = [['Date', b => b.date], ['Day', b => dayLabel(b.date)], ['Time', b => b.time], ['Ends', b => slotEnd(e, b.time)], ['Brand', b => b.brand],
+    const rows = S.bookings.filter(b => b.event_id === e.id && active(b)).sort((a, b) => a.date.localeCompare(b.date) || sMin(a) - sMin(b));
+    const cols = [['Date', b => b.date], ['Day', b => dayLabel(b.date)], ['Starts', b => b.time], ['Ends', b => endOf(b, e)], ['Length (min)', b => durOf(b, e)], ['Brand', b => b.brand],
       ['Guest name', b => b.guest_name], ['Job title', b => b.guest_title], ['Company', b => b.company],
       ['Where', b => venueOf(b)], ['Location details', b => b.location], ['Interviewer', b => interviewerOf(b)],
       ['PR / contact', b => b.contact], ['Status', b => b.status], ['Booked by', b => b.booked_by], ['Notes', b => b.notes]];
@@ -646,7 +675,8 @@
       if (book) return openBook(S.day, book.dataset.book, null);
       if (go) {
         const [d, t] = go.dataset.goto.split('|'); S.day = d; render(); flash(t);
-        if (inSlot(S.eventId, d, t).length < capacity(ev())) openBook(d, t, null);
+        const e = ev(), rs = mins(t), re = rs + (+e.slot_minutes || 30);
+        if (peak(near(S.bookings, e.id, d, rs, re, null), rs, re) < capacity(e)) openBook(d, t, null);
       }
     });
     $('#csvBtn').addEventListener('click', downloadCsv);
@@ -655,6 +685,7 @@
     $('#bookForm').date.addEventListener('change', () => fillTimes($('#bookForm').time.value));
     $('#bookForm').time.addEventListener('change', () => { movedFrom = ''; fillIv($('#bookForm').interviewer.value); });
     $('#bookForm').interviewer.addEventListener('change', slotNote);
+    $('#bookForm').duration.addEventListener('change', () => fillTimes($('#bookForm').time.value));
     $('#venueRadios').addEventListener('change', () => fillTimes($('#bookForm').time.value));
     $('#eventForm').addEventListener('submit', submitEvent);
     $('#addBrandBtn').addEventListener('click', addBrand);
