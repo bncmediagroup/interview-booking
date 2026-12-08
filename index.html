@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Interview Bookings</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230E162C'/%3E%3Crect x='7' y='9' width='18' height='15' rx='2' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M7 14h18M12 6v5M20 6v5' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="title">
+      <h1 id="appTitle">Interview Bookings</h1>
+      <span id="appOrg" class="org"></span>
+    </div>
+    <div class="top-actions">
+      <label class="sr-only" for="eventSel">Event</label>
+      <select id="eventSel" aria-label="Event"></select>
+      <button type="button" id="newEventBtn" class="btn ghost-light">New event</button>
+      <button type="button" id="editEventBtn" class="btn ghost-light">Edit event</button>
+      <button type="button" id="refreshBtn" class="btn ghost-light" title="Re-read the bookings">Refresh</button>
+      <span id="sync" class="sync" aria-live="polite"></span>
+    </div>
+  </header>
+
+  <div id="demoBanner" class="banner" hidden>
+    <strong>Demo mode.</strong> Bookings are saved in this browser only. Connect the Google Sheet (README, step 2) so the whole team shares one calendar.
+  </div>
+
+  <main id="main">
+    <section id="empty" class="empty" hidden>
+      <h2>No events yet</h2>
+      <p>Create the trade show first: its days, daily hours, how many interviews can run at once, and which brands are booking.</p>
+      <button type="button" class="btn primary" id="emptyNewEvent">Create an event</button>
+    </section>
+
+    <section id="eventView" hidden>
+      <div class="event-head">
+        <div>
+          <h2 id="evName"></h2>
+          <p id="evMeta" class="meta"></p>
+        </div>
+        <div id="legend" class="legend" aria-label="Brands"></div>
+      </div>
+
+      <nav id="dayTabs" class="day-tabs" aria-label="Days"></nav>
+
+      <div class="toolbar">
+        <label class="field-inline">Brand
+          <select id="brandFilter"><option value="">All brands</option></select>
+        </label>
+        <label class="field-inline grow">Find
+          <input id="search" type="search" placeholder="Guest, company, stand, booked by…">
+        </label>
+        <button type="button" class="btn" id="csvBtn">Download CSV</button>
+        <button type="button" class="btn" id="printBtn">Print day</button>
+      </div>
+
+      <div id="grid" class="grid"></div>
+    </section>
+  </main>
+
+  <!-- Book / edit an interview -->
+  <dialog id="bookDlg" aria-labelledby="bookTitle">
+    <form id="bookForm" method="dialog" novalidate>
+      <header class="dlg-head">
+        <h3 id="bookTitle">Book an interview</h3>
+        <button type="button" class="icon-btn" data-close aria-label="Close">&times;</button>
+      </header>
+      <div class="dlg-body">
+        <div class="row2">
+          <label>Day <select name="date" required></select></label>
+          <label>Time <select name="time" required></select></label>
+        </div>
+        <p class="slot-note" id="slotNote"></p>
+        <fieldset class="brand-pick">
+          <legend>Brand <span class="req">*</span></legend>
+          <div id="brandRadios" class="brand-radios"></div>
+        </fieldset>
+        <div class="row2">
+          <label>Guest name <span class="req">*</span><input name="guest_name" required maxlength="120" autocomplete="off"></label>
+          <label>Job title<input name="guest_title" maxlength="160" autocomplete="off" placeholder="e.g. CEO"></label>
+        </div>
+        <div class="row2">
+          <label>Company <span class="req">*</span><input name="company" required maxlength="160" autocomplete="off"></label>
+          <label>Stand / location<input name="location" maxlength="160" autocomplete="off" placeholder="e.g. Hall 33, C35"></label>
+        </div>
+        <div class="row2">
+          <label>PR / contact<input name="contact" maxlength="200" autocomplete="off" placeholder="Name, phone or email"></label>
+          <label>Booked by <span class="req">*</span><input name="booked_by" required maxlength="80" autocomplete="name"></label>
+        </div>
+        <div class="row2">
+          <label>Status
+            <select name="status"><option>Confirmed</option><option>Tentative</option><option>Done</option></select>
+          </label>
+          <span></span>
+        </div>
+        <label>Notes<textarea name="notes" rows="2" maxlength="1000" placeholder="Topic, spelling of the name, language…"></textarea></label>
+        <p class="form-error" id="bookError" role="alert"></p>
+      </div>
+      <footer class="dlg-foot">
+        <button type="button" class="btn" data-close>Close</button>
+        <button type="submit" class="btn primary" id="bookSubmit">Book</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Booking details -->
+  <dialog id="viewDlg" aria-labelledby="viewTitle">
+    <div class="dlg-head">
+      <h3 id="viewTitle">Interview</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Close">&times;</button>
+    </div>
+    <div class="dlg-body" id="viewBody"></div>
+    <p class="form-error" id="viewError" role="alert"></p>
+    <footer class="dlg-foot">
+      <button type="button" class="btn danger" id="cancelBookingBtn">Cancel interview</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" data-close>Close</button>
+      <button type="button" class="btn primary" id="editBookingBtn">Edit</button>
+    </footer>
+  </dialog>
+
+  <!-- New / edit event -->
+  <dialog id="eventDlg" aria-labelledby="eventTitle">
+    <form id="eventForm" method="dialog" novalidate>
+      <header class="dlg-head">
+        <h3 id="eventTitle">New event</h3>
+        <button type="button" class="icon-btn" data-close aria-label="Close">&times;</button>
+      </header>
+      <div class="dlg-body">
+        <label>Event name <span class="req">*</span><input name="name" required maxlength="120" placeholder="e.g. GITEX Global 2026"></label>
+        <label>Venue<input name="venue" maxlength="160" placeholder="e.g. Dubai World Trade Centre"></label>
+        <div class="row2">
+          <label>First day <span class="req">*</span><input name="start_date" type="date" required></label>
+          <label>Last day <span class="req">*</span><input name="end_date" type="date" required></label>
+        </div>
+        <div class="row3">
+          <label>Day starts <span class="req">*</span><input name="day_start" type="time" step="1800" required></label>
+          <label>Day ends <span class="req">*</span><input name="day_end" type="time" step="1800" required></label>
+          <label>Interviews at once <span class="req">*</span><input name="crews" type="number" min="1" max="20" required></label>
+        </div>
+        <p class="hint">Slots are 30 minutes. "Interviews at once" = how many crews or sets you have: a slot is full when that many interviews are booked in it.</p>
+        <fieldset>
+          <legend>Brands booking at this event <span class="req">*</span></legend>
+          <div id="eventBrands" class="check-grid"></div>
+          <div class="add-brand">
+            <input id="extraBrand" maxlength="80" placeholder="Another brand">
+            <button type="button" class="btn" id="addBrandBtn">Add</button>
+          </div>
+        </fieldset>
+        <label>Notes<textarea name="notes" rows="2" maxlength="1000" placeholder="Shown under the event name"></textarea></label>
+        <p class="form-error" id="eventError" role="alert"></p>
+      </div>
+      <footer class="dlg-foot">
+        <button type="button" class="btn" data-close>Close</button>
+        <button type="submit" class="btn primary" id="eventSubmit">Save event</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

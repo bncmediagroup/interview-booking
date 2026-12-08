@@ -1,0 +1,28 @@
+/* Settings for the booking page. Edit, commit and push - GitHub Pages updates in a minute. */
+window.BOOKING_CONFIG = {
+  // The Google Apps Script web-app URL (README, step 2). Leave empty for demo mode:
+  // bookings are then kept only in the visitor's own browser.
+  API_URL: "",
+
+  TITLE: "Interview Bookings",
+  ORG: "BNC Media Group",
+
+  // Brands offered when an event is created. Colour = the chip colour on the calendar.
+  BRANDS: [
+    { name: "Entrepreneur Middle East", short: "Ent ME", color: "#2E6EFF" },
+    { name: "Entrepreneur Al Arabiya", short: "Ent AR", color: "#8F539A" },
+    { name: "Business Today", short: "BT", color: "#D7263D" },
+    { name: "Logistics Middle East", short: "LME", color: "#E07B12" },
+    { name: "Hotel & Catering", short: "H&C", color: "#0E9384" },
+    { name: "Construction Business News", short: "CBN", color: "#C49A00" },
+    { name: "Design Middle East", short: "DME", color: "#3B3B3B" },
+    { name: "ETV", short: "ETV", color: "#958ABA" },
+    { name: "Entrepreneur UK", short: "Ent UK", color: "#0E162C" }
+  ],
+
+  // Starting values for the "New event" form.
+  DEFAULTS: { day_start: "10:00", day_end: "18:00", slot_minutes: 30, crews: 1 },
+
+  // How often the page re-reads the sheet so everyone sees new bookings.
+  REFRESH_SECONDS: 30
+};
