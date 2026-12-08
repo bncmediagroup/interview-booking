@@ -34,6 +34,8 @@ A shared booking calendar for trade-show interviews. Whoever books an interview 
 
 The **Events** and **Bookings** tabs are created on the first visit.
 
+**If Extensions → Apps Script won't open** (or you want the script outside the sheet), make a standalone project at script.google.com → **New project**, paste `Code.gs`, and set `SHEET_ID` at the top to the sheet's ID (the long code between `/d/` and `/edit` in its address). Then deploy as above. The account that deploys needs edit access to the sheet.
+
 **Changing the script later:** use **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. The URL stays the same. If you make a *new* deployment instead, you get a new URL and have to update `config.js`.
 
 ## Everyday use

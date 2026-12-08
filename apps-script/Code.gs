@@ -17,6 +17,13 @@ var BOOKING_COLS = ['id', 'event_id', 'date', 'time', 'brand', 'guest_name', 'gu
                     'location', 'contact', 'booked_by', 'status', 'notes', 'created_at', 'updated_at'];
 var STATUSES = ['Confirmed', 'Tentative', 'Done', 'Cancelled'];
 
+// Leave empty when the script is attached to the sheet (Extensions > Apps Script).
+// For a standalone script (script.google.com > New project), put the sheet's ID here:
+// the long code between /d/ and /edit in the sheet's address.
+var SHEET_ID = '';
+
+function ss_() { return SHEET_ID ? SpreadsheetApp.openById(SHEET_ID) : SpreadsheetApp.getActiveSpreadsheet(); }
+
 function doGet(e) {
   return respond_(function () { return list_(); });
 }
@@ -65,7 +72,7 @@ function locked_(fn) {
 }
 
 function sheet_(name, cols) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
   var sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
@@ -76,7 +83,7 @@ function sheet_(name, cols) {
   return sh;
 }
 
-function tz_() { return SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Dubai'; }
+function tz_() { return ss_().getSpreadsheetTimeZone() || 'Asia/Dubai'; }
 
 /** Cell -> clean string. Hand-edited cells may have become real dates/times. */
 function cell_(v, col) {

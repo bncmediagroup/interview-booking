@@ -2,7 +2,7 @@
 window.BOOKING_CONFIG = {
   // The Google Apps Script web-app URL (README, step 2). Leave empty for demo mode:
   // bookings are then kept only in the visitor's own browser.
-  API_URL: "",
+  API_URL: "https://script.google.com/macros/s/AKfycbw9BEAzPtmHHyjHnJytB2HjDUsQGgQ_4ZRwYyQx6J6p2Y4Qc4rM-imZmr0hbUbuPHw9SQ/exec",
 
   TITLE: "Interview Bookings",
   ORG: "BNC Media Group",
