@@ -48,6 +48,8 @@ The **Events** and **Bookings** tabs are created on the first visit.
 3. **To change or cancel:** click the booking, then **Edit** or **Cancel interview**.
 4. **On the day:** **Print day** gives a run sheet for the crew, and **Download CSV** gives the full list.
 
+**After changing styles.css, config.js or app.js:** bump the `?v=` stamp on their tags in `index.html`, so browsers load the new files instead of a cached copy (GitHub Pages caches files for 10 minutes).
+
 ## Settings (`config.js`)
 
 | Setting | What it does |
