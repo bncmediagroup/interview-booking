@@ -196,7 +196,7 @@ function checkSlot_(ev, b, ignoreId, cur) {
     peak = Math.max(peak, over.filter(function (x) { return xs(x) <= t && t < xe(x); }).length);
   });
   if (peak >= cap) {
-    warn.push(cap + ' interviews were already running then (' + over.map(function (x) { return x.time + ' ' + x.guest_name; }).join(', ') + ').');
+    warn.push((cap > 1 ? 'All ' + cap + ' videographers were' : 'The videographer was') + ' already occupied then (' + over.map(function (x) { return x.time + ' ' + x.guest_name; }).join(', ') + ').');
   }
   var unchanged = cur && cur.date === b.date && cur.time === b.time && dur_(cur, ev) === d && cur.interviewer === b.interviewer;
   if (b.interviewer && !unchanged) {

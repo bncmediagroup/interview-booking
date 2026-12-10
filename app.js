@@ -132,7 +132,7 @@
     if (s < mins(ev.day_start) || e > mins(ev.day_end)) warn.push(`Outside the interview hours (${ev.day_start}–${ev.day_end}): ${b.time}–${hhmm(e)}.`);
     if (b.status === 'Cancelled') return warn;
     const over = near(all, ev.id, b.date, s, e, ignoreId);
-    if (peak(over, s, e) >= capacity(ev)) warn.push(`${capacity(ev)} interview${capacity(ev) > 1 ? 's are' : ' is'} already running then (${over.map(x => `${span(x, ev)} ${x.guest_name}`).join(', ')}).`);
+    if (peak(over, s, e) >= capacity(ev)) warn.push(`${capacity(ev) > 1 ? `All ${capacity(ev)} videographers are` : 'The videographer is'} already occupied then (${over.map(x => `${span(x, ev)} ${x.guest_name}`).join(', ')}).`);
     const iv = b.interviewer, unchanged = prev && prev.date === b.date && prev.time === b.time && durOf(prev, ev) === d && interviewerOf(prev) === iv;
     const busy = iv && !unchanged ? ivBusy(ev.id, b.date, s, e, iv, ignoreId, all, b.brand) : [];
     if (busy.length) warn.push(`${iv} also has ${busy.map(x => `${x.guest_name} (${x.company}) at ${span(x, ev)}`).join(' and ')} – ${gapText(gapOf(b.brand, busy[0].brand))}.`);
@@ -336,7 +336,7 @@
     const e = ev();
     $('#empty').hidden = !!e || !S.loaded;
     $('#emptyNewEvent').hidden = !ADMIN;
-    $('#emptyText').textContent = ADMIN ? 'Create the trade show first: its days, daily hours, how many interviews can run at once, and which brands are booking.'
+    $('#emptyText').textContent = ADMIN ? 'Create the trade show first: its days, daily hours, how many videographers you have, and which brands are booking.'
       : 'There is no event to book yet. Ask the organiser to set one up.';
     $('#eventView').hidden = !e;
     if (!e) return;
@@ -345,7 +345,7 @@
     const evBookings = S.bookings.filter(b => b.event_id === e.id && active(b));
     $('#evName').textContent = e.name;
     $('#evMeta').innerHTML = [e.venue && esc(e.venue), esc(dateRange(e)), `${esc(e.day_start)}–${esc(e.day_end)}`,
-      `${+e.slot_minutes || 30}-min slots`, `${cap} interview${cap > 1 ? 's' : ''} at once`,
+      `${+e.slot_minutes || 30}-min slots`, `${cap} videographer${cap > 1 ? 's' : ''}`,
       `<strong>${evBookings.length}</strong> booked`].filter(Boolean).join(' · ') + (e.notes ? `<br>${esc(e.notes)}` : '');
 
     const counts = {};
@@ -412,12 +412,12 @@
           <span class="who">↳ ${esc(b.guest_name)} until ${esc(endOf(b, e))}${interviewerOf(b) ? ` · ${esc(interviewerOf(b))}` : ''}</span></button>`)
         .concat(bs.map(chip)).concat(Array.from({ length: free }, () =>
         `<button type="button" class="free" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} from ${t}">+ Book</button>`))
-        .concat(free ? [] : [`<button type="button" class="free over" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} from ${t} (all crews busy)" title="All ${cap} crews are busy then – you can still book">+ Book ⚠</button>`]).join('');
+        .concat(free ? [] : [`<button type="button" class="free over" data-book="${t}" aria-label="Book ${esc(dayLabel(d))} from ${t} (all videographers occupied)" title="All ${cap} videographers are occupied then – you can still book">+ Book ⚠</button>`]).join('');
       const lanes = Math.max(cap, cont.length + bs.length + Math.max(free, 1));
       return `<div class="slot ${free ? '' : 'full'} ${t.endsWith(':00') ? 'hour' : ''}" id="slot-${t.replace(':', '')}">
         <div class="time">${t}<small>to ${slotEnd(e, t)}</small></div>
         <div class="lanes" style="--lanes:${Math.min(lanes, 4)}">${cells}</div>
-        <div class="cap" title="${running} of ${cap} running">${running}/${cap}</div></div>`;
+        <div class="cap" title="${running} of ${cap} videographers occupied">${running}/${cap}</div></div>`;
     }).join('');
     const orphans = day.filter(b => !inHours(b));
     return `<h3 class="print-day">${esc(e.name)} – ${esc(dayLabel(d))}</h3>${rows}` + (orphans.length ? `<div class="orphans"><h4>Booked outside the interview hours</h4>
@@ -495,7 +495,7 @@
     for (const s of starts) {
       const t = hhmm(s), cur = isCurrent(d, t), left = cap - peak(near(S.bookings, e.id, d, s, s + dur, id), s, s + dur);
       const freeIv = ivs.filter(i => !ivBusy(e.id, d, s, s + dur, i, id, S.bookings, curBrand()).length || (cur && interviewerOf(editing) === i));
-      const why = [s < d0 ? `before ${e.day_start}` : s + dur > d1 ? `ends after ${e.day_end}` : '', left <= 0 ? 'full' : '', ivs.length && !freeIv.length ? `${ivs.join(' & ')} busy` : ''].filter(Boolean).join(', ');
+      const why = [s < d0 ? `before ${e.day_start}` : s + dur > d1 ? `ends after ${e.day_end}` : '', left <= 0 ? 'all videographers occupied' : '', ivs.length && !freeIv.length ? `${ivs.join(' & ')} busy` : ''].filter(Boolean).join(', ');
       html.push(`<option value="${t}" data-warn="${why && !cur ? 1 : ''}">${t}–${hhmm(s + dur)}${why ? `  (${cur ? 'current' : `⚠ ${why}`})` : ''}</option>`);
     }
     f.time.innerHTML = html.join('');
@@ -531,12 +531,12 @@
     const iv = f.interviewer.value, ivClash = t && iv && !(isCurrent(d, t) && interviewerOf(editing) === iv) ? ivBusy(e.id, d, s, s + dur, iv, id, S.bookings, curBrand()) : [];
     const el = $('#slotNote'), warn = [];
     if (t && (s < mins(e.day_start) || s + dur > mins(e.day_end))) warn.push(`Outside the interview hours (${e.day_start}–${e.day_end}).`);
-    if (t && peak(others, s, s + dur) >= capacity(e)) warn.push(`${capacity(e)} interviews are already running then.`);
+    if (t && peak(others, s, s + dur) >= capacity(e)) warn.push(`${capacity(e) > 1 ? `All ${capacity(e)} videographers are` : 'The videographer is'} already occupied then.`);
     if (ivClash.length) warn.push(`${iv} also has ${ivClash.map(x => `${x.guest_name} (${x.company}) at ${span(x)}`).join(' and ')} – ${gapText(gapOf(curBrand(), ivClash[0].brand))}.`);
     const next = warn.length ? $$('option', f.time).find(o => !o.dataset.warn && o.value > t && mins(o.value) >= mins(e.day_start)) : null;
     el.classList.toggle('warn', warn.length > 0);
     el.textContent = warn.length ? `⚠ ${warn.join(' ')} You can still book it${next ? ` – the next time without a clash is ${next.value}` : ''}.`
-      : others.length ? `Also running then: ${others.map(x => `${span(x)} ${x.guest_name}${interviewerOf(x) ? ` (${interviewerOf(x)})` : ''}`).join(', ')}` : '';
+      : others.length ? `Videographers occupied then (${Math.min(peak(others, s, s + dur), capacity(e))} of ${capacity(e)}): ${others.map(x => `${span(x)} ${x.guest_name}${interviewerOf(x) ? ` (${interviewerOf(x)})` : ''}`).join(', ')}` : '';
     const btn = $('#bookSubmit'); if (btn && !btn.disabled) btn.textContent = (editing ? 'Save changes' : 'Book') + (warn.length ? ' anyway' : '');
   }
 
@@ -562,7 +562,8 @@
       $('#bookDlg').close();
       S.day = b.date;
       render();
-      const w = res && res.warnings && res.warnings.length ? res.warnings : warns;
+      // the server (Apps Script v5) still words a full slot as 'N interviews were already running then' - say videographers (user 10 Dec)
+      const w = (res && res.warnings && res.warnings.length ? res.warnings : warns).map(t => String(t).replace(/^(\d+) interviews were already running then/, (m, n) => +n > 1 ? `All ${n} videographers were already occupied then` : 'The videographer was already occupied then'));
       toast(`${editing ? 'Saved' : 'Booked'}: ${b.guest_name} (${brandInfo(b.brand).short}), ${dayLabel(b.date)} ${span(b, e)}${b.interviewer ? ` with ${b.interviewer}` : ''}${w.length ? ` – ⚠ ${w.join(' ')}` : ''}`, w.length > 0);
       flash(b.time);
     } catch (x) {
